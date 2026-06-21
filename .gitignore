@@ -1,0 +1,15 @@
+node_modules/
+.next/
+*.tsbuildinfo
+.env
+.env.local
+.storage/
+*.log
+__pycache__/
+*.pyc
+.venv/
+models/
+.DS_Store
+
+# Local Claude Code permission state (machine-specific)
+.claude/settings.local.json

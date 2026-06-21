@@ -1,0 +1,35 @@
+services:
+  db:
+    image: pgvector/pgvector:pg16
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-pictest}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-pictest}
+      POSTGRES_DB: ${POSTGRES_DB:-pictest}
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./db/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-pictest}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  ai-worker:
+    build: ./ai-worker
+    ports:
+      - "8000:8000"
+    environment:
+      INSIGHTFACE_MODEL: buffalo_l
+    volumes:
+      - models:/root/.insightface   # cache downloaded models across restarts
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+
+volumes:
+  pgdata:
+  models:
