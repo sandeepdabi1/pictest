@@ -1,18 +1,56 @@
 /**
- * Storage abstraction. Local-disk driver for dev; S3 driver is stubbed with the
- * exact presigned-URL flow from the architecture so it can be swapped in.
+ * Storage abstraction with two drivers, selected by STORAGE_DRIVER:
+ *   - "local" (default): writes under ./.storage — zero-setup dev.
+ *   - "s3": Amazon S3 — set AWS_REGION, AWS_S3_BUCKET, and credentials
+ *     (AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY) in .env.
  *
- * key format: "<eventId>/<uuid>-<filename>"
+ * key format: "<eventId>/<uuid>-<filename>" (web copies live under "web/").
+ * The same keys work for both drivers, so switching is just an env change.
  */
 import { promises as fs } from "fs";
 import path from "path";
 import crypto from "crypto";
+import {
+  S3Client,
+  PutObjectCommand,
+  GetObjectCommand,
+  HeadObjectCommand,
+} from "@aws-sdk/client-s3";
+import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 
 const DRIVER = process.env.STORAGE_DRIVER ?? "local";
 const LOCAL_DIR = path.resolve(
   process.cwd(),
   process.env.STORAGE_LOCAL_DIR ?? "./.storage",
 );
+
+const S3_BUCKET = process.env.AWS_S3_BUCKET ?? "";
+const S3_REGION = process.env.AWS_REGION ?? "ap-south-1";
+
+// Lazy singleton: only constructed (and only validates config) when S3 is used.
+// Credentials come from the standard AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY
+// env vars via the SDK's default provider chain.
+let _s3: S3Client | null = null;
+function s3(): S3Client {
+  if (!_s3) {
+    if (!S3_BUCKET) {
+      throw new Error("STORAGE_DRIVER=s3 but AWS_S3_BUCKET is not set");
+    }
+    _s3 = new S3Client({ region: S3_REGION });
+  }
+  return _s3;
+}
+
+const MIME: Record<string, string> = {
+  jpg: "image/jpeg",
+  jpeg: "image/jpeg",
+  png: "image/png",
+  webp: "image/webp",
+  gif: "image/gif",
+};
+function contentType(key: string): string {
+  return MIME[key.split(".").pop()?.toLowerCase() ?? ""] ?? "application/octet-stream";
+}
 
 export function makeKey(eventId: string, filename: string): string {
   const safe = filename.replace(/[^\w.\-]/g, "_");
@@ -26,7 +64,15 @@ export function webKeyFor(originalKey: string): string {
 
 export async function putObject(key: string, data: Buffer): Promise<void> {
   if (DRIVER === "s3") {
-    throw new Error("S3 driver not configured — see putObjectS3 below");
+    await s3().send(
+      new PutObjectCommand({
+        Bucket: S3_BUCKET,
+        Key: key,
+        Body: data,
+        ContentType: contentType(key),
+      }),
+    );
+    return;
   }
   const dest = path.join(LOCAL_DIR, key);
   await fs.mkdir(path.dirname(dest), { recursive: true });
@@ -35,27 +81,60 @@ export async function putObject(key: string, data: Buffer): Promise<void> {
 
 export async function getObject(key: string): Promise<Buffer> {
   if (DRIVER === "s3") {
-    throw new Error("S3 driver not configured");
+    const res = await s3().send(
+      new GetObjectCommand({ Bucket: S3_BUCKET, Key: key }),
+    );
+    // SDK v3 stream → bytes (Node runtime).
+    const bytes = await res.Body!.transformToByteArray();
+    return Buffer.from(bytes);
   }
   return fs.readFile(path.join(LOCAL_DIR, key));
 }
 
 /** Public URL the browser uses to fetch a stored object. */
 export function publicUrl(key: string): string {
-  // Local: proxied through our own route handler (keeps high-res gated server-side).
+  // Proxied through our own route handler for both drivers — keeps high-res
+  // originals gated server-side and avoids making the bucket public.
   return `/api/file/${key}`;
 }
 
-/* ---------------------------------------------------------------------------
- * S3 path (production). Documented so the swap is mechanical:
- *
- *   import { S3Client, PutObjectCommand, GetObjectCommand } from "@aws-sdk/client-s3";
- *   import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
- *
- *   // 1. Client requests a presigned PUT, uploads directly to S3 (bypasses our server).
- *   export async function presignUpload(key: string) {
- *     return getSignedUrl(s3, new PutObjectCommand({ Bucket, Key: key }), { expiresIn: 900 });
- *   }
- *   // 2. An S3 ObjectCreated event triggers a Lambda that: saves the pristine original,
- *   //    then writes a compressed+watermarked copy (Sharp) to the public/CDN bucket.
- * ------------------------------------------------------------------------- */
+/** Which driver is active — lets routes decide if direct-to-S3 upload is available. */
+export function storageDriver(): string {
+  return DRIVER;
+}
+
+/** Does the object exist? Used to confirm a direct browser upload actually landed. */
+export async function objectExists(key: string): Promise<boolean> {
+  if (DRIVER === "s3") {
+    try {
+      await s3().send(new HeadObjectCommand({ Bucket: S3_BUCKET, Key: key }));
+      return true;
+    } catch {
+      return false;
+    }
+  }
+  try {
+    await fs.access(path.join(LOCAL_DIR, key));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Presigned PUT for direct browser → S3 uploads (the 20–100GB path). The browser
+ * PUTs the file straight to S3, bypassing our server. ContentType is intentionally
+ * left unsigned so the browser's own Content-Type header can't break the signature;
+ * we serve via /api/file which sets the type from the extension anyway.
+ * Requires a bucket CORS rule allowing PUT from the site origin.
+ */
+export async function presignUpload(
+  key: string,
+  expiresIn = 3600,
+): Promise<string> {
+  return getSignedUrl(
+    s3(),
+    new PutObjectCommand({ Bucket: S3_BUCKET, Key: key }),
+    { expiresIn },
+  );
+}

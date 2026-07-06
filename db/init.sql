@@ -2,6 +2,22 @@
 CREATE EXTENSION IF NOT EXISTS pgcrypto;   -- gen_random_uuid()
 CREATE EXTENSION IF NOT EXISTS vector;     -- pgvector
 
+-- Accounts ------------------------------------------------------------------
+-- Photographers own events; guests favorite/comment on photos. (See also
+-- db/migrations/001_auth.sql, which adds this to already-populated instances.)
+CREATE TABLE IF NOT EXISTS users (
+    id                UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    role              VARCHAR(20)  NOT NULL DEFAULT 'photographer', -- 'photographer' | 'guest'
+    name              VARCHAR(255) NOT NULL,
+    email             VARCHAR(320) UNIQUE,            -- NULL for anonymous guests
+    phone             VARCHAR(40),
+    password_hash     TEXT,                            -- NULL for guests (no password)
+    login_type        VARCHAR(20)  NOT NULL DEFAULT 'email',
+    is_email_verified BOOLEAN      NOT NULL DEFAULT false,
+    created_at        TIMESTAMPTZ  NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_users_email ON users(email);
+
 -- Events / Groups -----------------------------------------------------------
 CREATE TABLE IF NOT EXISTS events (
     id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -9,9 +25,28 @@ CREATE TABLE IF NOT EXISTS events (
     name            VARCHAR(255) NOT NULL,
     privacy_type    VARCHAR(50)  NOT NULL DEFAULT 'public', -- 'personal_group' | 'big_public'
     allow_downloads BOOLEAN      NOT NULL DEFAULT false,
+    -- When true, anyone with the guest link (/g/<share_slug>) can contribute
+    -- photos too. See db/migrations/005_guest_uploads.sql.
+    allow_guest_uploads BOOLEAN  NOT NULL DEFAULT false,
     watermark_url   TEXT,
+    -- Short, URL-safe, unguessable token for guest links (/g/<share_slug>) and
+    -- QR codes. Rotating it (see db/migrations/002) revokes old links. ~64 bits.
+    share_slug      TEXT NOT NULL UNIQUE
+                    DEFAULT replace(translate(encode(gen_random_bytes(8), 'base64'), '+/', '-_'), '=', ''),
     created_at      TIMESTAMPTZ  NOT NULL DEFAULT now()
 );
+
+-- Folders / albums ----------------------------------------------------------
+-- Named buckets inside an event ("Ceremony", "Highlights"). A photo lives in at
+-- most one; folder_id = NULL means "Unsorted". See db/migrations/006_folders.sql.
+CREATE TABLE IF NOT EXISTS folders (
+    id         UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    event_id   UUID NOT NULL REFERENCES events(id) ON DELETE CASCADE,
+    name       VARCHAR(120) NOT NULL,
+    position   INT NOT NULL DEFAULT 0,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_folders_event ON folders(event_id, position, created_at);
 
 -- Photos --------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS photos (
@@ -23,10 +58,22 @@ CREATE TABLE IF NOT EXISTS photos (
     web_key            TEXT,                       -- compressed/watermarked web view
     width              INT,
     height             INT,
+    -- Who added this frame: NULL = photographer/system, else a users.id for a
+    -- guest contribution. See db/migrations/005_guest_uploads.sql.
+    uploaded_by        UUID,
+    -- Which folder/album it's filed under; NULL = Unsorted. (migration 006)
+    folder_id          UUID REFERENCES folders(id) ON DELETE SET NULL,
     indexed            BOOLEAN NOT NULL DEFAULT false, -- faces extracted yet?
+    -- Async processing lifecycle: 'pending' -> 'processing' -> 'ready' | 'failed'.
+    -- Upload stores the original as 'pending'; a background pass (lib/process.ts)
+    -- watermarks + detects faces. See db/migrations/003_async_processing.sql.
+    status             TEXT NOT NULL DEFAULT 'ready',
+    attempts           INT  NOT NULL DEFAULT 0,
+    error              TEXT,
     uploaded_at        TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS idx_photos_event ON photos(event_id);
+CREATE INDEX IF NOT EXISTS idx_photos_status ON photos(event_id, status, uploaded_at);
 
 -- Faces (vector store) ------------------------------------------------------
 -- One row per detected face. 512-d embedding from InsightFace buffalo_l.
@@ -54,3 +101,40 @@ CREATE TABLE IF NOT EXISTS user_selections (
     created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
     UNIQUE (user_id, photo_id)
 );
+
+-- One-time login codes + rate limiting (see migrations/004) ----------------
+CREATE TABLE IF NOT EXISTS otp_codes (
+    identifier  TEXT PRIMARY KEY,              -- 'email:a@b.c' | 'phone:+91…'
+    code_hash   TEXT NOT NULL,                 -- HMAC-SHA256, never the code itself
+    attempts    INT NOT NULL DEFAULT 0,
+    expires_at  TIMESTAMPTZ NOT NULL,
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+-- Fixed-window counters keyed by "<route>:<ip-or-identifier>". DB-backed so it
+-- works across serverless instances (in-memory state doesn't on Vercel).
+CREATE TABLE IF NOT EXISTS rate_limits (
+    key          TEXT PRIMARY KEY,
+    window_start TIMESTAMPTZ NOT NULL DEFAULT now(),
+    count        INT NOT NULL DEFAULT 1
+);
+
+-- Phone-OTP find-or-create needs phone uniqueness (emails already have it).
+CREATE UNIQUE INDEX IF NOT EXISTS uq_users_phone ON users(phone) WHERE phone IS NOT NULL;
+
+-- Payments (download paywall via Razorpay; see migrations/007) --------------
+-- A verified payment flips events.allow_downloads = true. One row per order.
+CREATE TABLE IF NOT EXISTS payments (
+    id                  UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    event_id            UUID NOT NULL REFERENCES events(id) ON DELETE CASCADE,
+    purpose             TEXT NOT NULL DEFAULT 'downloads',
+    razorpay_order_id   TEXT NOT NULL,
+    razorpay_payment_id TEXT,
+    amount              INT  NOT NULL,              -- paise
+    currency            TEXT NOT NULL DEFAULT 'INR',
+    status              TEXT NOT NULL DEFAULT 'created', -- 'created' | 'paid' | 'failed'
+    created_at          TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at          TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_payments_order ON payments(razorpay_order_id);
+CREATE INDEX IF NOT EXISTS idx_payments_event ON payments(event_id, status);

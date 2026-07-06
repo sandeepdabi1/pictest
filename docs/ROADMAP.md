@@ -21,13 +21,24 @@ Maps the original 4-sprint plan onto this repo and what's done vs. pending.
 - [x] Selfie matcher UI (`web/app/events/[id]/find`)
 - [x] Context-menu + selection anti-theft when downloads disabled
 - [x] Real thumbnail generation + watermarking (Sharp) on ingest (`web/lib/watermark.ts`) — compressed, watermarked web copy; originals stay pristine
+- [x] Folders / albums within an event — owner creates folders + "Organize" mode
+      (multi-select → move) on the event page; folder tabs filter owner & guest
+      galleries. `folders` table + `photos.folder_id` (ON DELETE SET NULL →
+      deleting a folder returns photos to Unsorted). CRUD under
+      `api/events/[id]/folders`, bulk move at `api/events/[id]/photos/move`
+      (db/migrations/006).
 - [ ] Infinite scroll / pagination for large albums
-- [ ] Gate the original (`storage_key`) behind `allow_downloads` + auth in `web/app/api/file` (web copy is already what clients see)
+- [x] Gate the original (`storage_key`) behind `allow_downloads` + auth in `web/app/api/file` (web copy stays public; non-owner gets 403 when downloads are off)
 
 ## Sprint 4 — SaaS business layer ⬜
-- [ ] Auth (photographer + guest); replace `DEMO_USER` in selections
+- [x] Auth (photographer email/password + lightweight guest); `DEMO_USER` replaced by session cookie (`lib/auth.ts`, `api/auth/*`). Events are owner-scoped; uploads/exports owner-gated.
 - [ ] Monetization / paywall gating downloads (the `allow_downloads` flag is wired)
 - [x] Client proofing: favorites + comments + export (`web/app/api/selections`)
+- [x] Guest photo contributions — owner flips `allow_guest_uploads` in the share
+      sheet; guests add photos from `/g/<slug>` via `POST /api/g/<slug>/upload`
+      (rate-limited, image-only), which flow through the same async pipeline and
+      are indexed for selfie match. Attributed via `photos.uploaded_by`
+      (db/migrations/005). Turns proofs into a shared album.
 - [ ] Dynamic watermark upload per event (`events.watermark_url` column exists)
 - [ ] Analytics dashboard
 

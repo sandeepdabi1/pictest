@@ -1,33 +1,40 @@
-import { NextRequest, NextResponse } from "next/server";
+import { NextRequest, NextResponse, after } from "next/server";
 import { query } from "@/lib/db";
-import { makeKey, putObject, getObject, webKeyFor } from "@/lib/storage";
-import { detectFaces, toVectorLiteral } from "@/lib/ai";
-import { makeWebVersion } from "@/lib/watermark";
+import { makeKey, putObject } from "@/lib/storage";
+import { getCurrentUser } from "@/lib/auth";
+import { processPendingForEvent } from "@/lib/process";
 
 export const runtime = "nodejs";
-export const maxDuration = 300;
+export const maxDuration = 60;
 
 /**
  * Multipart upload: one or more files + eventId.
- * For each file: store original -> detect faces -> insert photo + face vectors.
+ *
+ * This only stores the pristine original and records a 'pending' photo row, then
+ * returns immediately — so even large/high-res batches finish fast and never hit
+ * the request timeout that surfaced as "TypeError: Load failed". The heavy work
+ * (watermarked web copy + face detection) runs in the background via process.ts,
+ * kicked off here with after() and also drained by the gallery polling /api/process.
+ *
  * `relative_path` (from webkitdirectory) preserves the one-shot folder hierarchy.
  */
 export async function POST(req: NextRequest) {
+  const user = await getCurrentUser();
+  if (!user || user.role !== "photographer") {
+    return NextResponse.json({ error: "photographer login required" }, { status: 401 });
+  }
   const form = await req.formData();
   const eventId = form.get("eventId")?.toString();
   if (!eventId) {
     return NextResponse.json({ error: "eventId is required" }, { status: 400 });
   }
-  const [event] = await query<{ id: string; name: string; watermark_url: string | null }>(
-    `SELECT id, name, watermark_url FROM events WHERE id = $1`,
+  const [event] = await query<{ id: string; photographer_id: string }>(
+    `SELECT id, photographer_id FROM events WHERE id = $1`,
     [eventId],
   );
   if (!event) return NextResponse.json({ error: "event not found" }, { status: 404 });
-
-  // Optional per-event logo (stored as a local key) for the watermark overlay.
-  let logo: Buffer | null = null;
-  if (event.watermark_url) {
-    logo = await getObject(event.watermark_url).catch(() => null);
+  if (event.photographer_id !== user.id) {
+    return NextResponse.json({ error: "not your event" }, { status: 403 });
   }
 
   const files = form.getAll("files").filter((f): f is File => f instanceof File);
@@ -37,61 +44,32 @@ export async function POST(req: NextRequest) {
   // Parallel arrays of relative paths (optional, from directory uploads).
   const paths = form.getAll("paths").map((p) => p.toString());
 
-  const results: { filename: string; photo_id: string; faces: number }[] = [];
-
+  const results: { filename: string; photo_id: string }[] = [];
   for (let i = 0; i < files.length; i++) {
     const file = files[i];
     const buf = Buffer.from(await file.arrayBuffer());
-    const relativePath = paths[i] || null;
     const key = makeKey(eventId, file.name);
 
-    // Path A — preserve the pristine original (zero-loss).
+    // Persist the pristine original (zero-loss); processing happens later.
     await putObject(key, buf);
 
-    // Path B — compressed + watermarked web copy that clients actually see.
-    // Best-effort: a non-image (or Sharp failure) falls back to serving the original.
-    let webKey = key;
-    try {
-      const web = await makeWebVersion(buf, event.name, logo);
-      webKey = webKeyFor(key);
-      await putObject(webKey, web.buffer);
-    } catch (err) {
-      console.error(`watermark failed for ${file.name}:`, err);
-    }
-
-    // Detect faces (best-effort: a non-image or detection error still stores the photo).
-    let width: number | null = null;
-    let height: number | null = null;
-    let faces: { embedding: number[]; bbox: number[]; det_score: number }[] = [];
-    let indexed = false;
-    try {
-      const det = await detectFaces(buf, file.name);
-      width = det.width;
-      height = det.height;
-      faces = det.faces;
-      indexed = true;
-    } catch (err) {
-      console.error(`detect failed for ${file.name}:`, err);
-    }
-
     const [photo] = await query<{ id: string }>(
-      `INSERT INTO photos
-         (event_id, original_filename, relative_path, storage_key, web_key, width, height, indexed)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+      `INSERT INTO photos (event_id, original_filename, relative_path, storage_key, status)
+       VALUES ($1, $2, $3, $4, 'pending')
        RETURNING id`,
-      [eventId, file.name, relativePath, key, webKey, width, height, indexed],
+      [eventId, file.name, paths[i] || null, key],
     );
-
-    for (const f of faces) {
-      await query(
-        `INSERT INTO faces (photo_id, event_id, embedding, bbox, det_score)
-         VALUES ($1, $2, $3::vector, $4::jsonb, $5)`,
-        [photo.id, eventId, toVectorLiteral(f.embedding), JSON.stringify(f.bbox), f.det_score],
-      );
-    }
-
-    results.push({ filename: file.name, photo_id: photo.id, faces: faces.length });
+    results.push({ filename: file.name, photo_id: photo.id });
   }
+
+  // Drain the queue after the response is sent — doesn't block the upload.
+  after(async () => {
+    try {
+      await processPendingForEvent(eventId);
+    } catch (err) {
+      console.error("background processing failed:", err);
+    }
+  });
 
   return NextResponse.json({ uploaded: results.length, results }, { status: 201 });
 }

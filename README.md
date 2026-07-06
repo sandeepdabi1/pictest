@@ -33,6 +33,21 @@ The first AI-worker boot downloads the InsightFace model (~300 MB); give it a mi
 3. A guest uploads a **selfie** (`/events/{id}/find`). Its embedding is compared
    against `faces` for that event via cosine distance; matching `photo_id`s return.
 
+## Sharing with guests (QR + link)
+
+Every event has a short, unguessable `share_slug`. The photographer hits
+**Share / QR** on the event page to get a copyable guest link and a scannable QR
+code; guests land on a no-signup page and find their photos with a selfie:
+
+- **Guest landing:** `/g/<share_slug>` — server-rendered teaser + selfie CTA, no app/login.
+- **QR (SVG):** `GET /api/share/<share_slug>/qr` — public; absolute URL is derived
+  from the request host (set `APP_URL` in prod, LAN host in dev so phone scans resolve).
+- **Revoke:** `POST /api/events/<id>/share` (owner-only) rotates the slug, instantly
+  killing every previously shared link or printed QR.
+
+Downloads of pristine originals stay gated by the event's `allow_downloads` flag
+(watermarked web copies are always viewable).
+
 ## Mapping to the full architecture
 
 - **Dedicated backend (NestJS/Go):** lift `web/app/api/*` into a standalone service.

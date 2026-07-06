@@ -1,5 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getObject } from "@/lib/storage";
+import { query } from "@/lib/db";
+import { getCurrentUser } from "@/lib/auth";
+
+export const runtime = "nodejs";
 
 const MIME: Record<string, string> = {
   jpg: "image/jpeg",
@@ -10,8 +14,15 @@ const MIME: Record<string, string> = {
 };
 
 /**
- * Serve stored objects. In production with download-gating you would check the
- * event's allow_downloads + the caller's auth here before streaming high-res.
+ * Serve stored objects.
+ *
+ * Web copies (keys under `web/`) are the compressed, watermarked client view and
+ * are public. Pristine originals (storage_key) are gated: only the event owner,
+ * or anyone when the event has `allow_downloads`, may fetch them — so lifting a
+ * key out of the page no longer leaks the un-watermarked original.
+ *
+ * A photo whose web copy failed to generate (web_key == storage_key) has no
+ * separate original to protect, so it stays viewable.
  */
 export async function GET(
   _req: NextRequest,
@@ -19,13 +30,48 @@ export async function GET(
 ) {
   const { key: parts } = await params;
   const key = parts.map(decodeURIComponent).join("/");
+
+  if (!key.startsWith("web/")) {
+    const [photo] = await query<{
+      allow_downloads: boolean;
+      photographer_id: string;
+      web_key: string | null;
+      storage_key: string;
+    }>(
+      `SELECT e.allow_downloads, e.photographer_id, p.web_key, p.storage_key
+         FROM photos p JOIN events e ON e.id = p.event_id
+        WHERE p.storage_key = $1`,
+      [key],
+    );
+
+    // It's a genuine original only if a distinct watermarked web copy exists.
+    const isProtectedOriginal =
+      photo && photo.web_key !== null && photo.web_key !== photo.storage_key;
+
+    if (isProtectedOriginal) {
+      const user = await getCurrentUser();
+      const isOwner = user?.id === photo.photographer_id;
+      if (!isOwner && !photo.allow_downloads) {
+        return NextResponse.json({ error: "downloads are disabled for this event" }, { status: 403 });
+      }
+    }
+  }
+
   try {
     const buf = await getObject(key);
     const ext = key.split(".").pop()?.toLowerCase() ?? "";
+    // Keys are unique per upload, so bytes never change under a key. Public web
+    // copies get s-maxage → Vercel's edge CDN serves repeat views from a node
+    // near the visitor instead of re-pulling from S3 (eu-north-1) every time.
+    // Originals stay `private`: their response depends on the auth cookie, and
+    // a shared CDN cache would leak them to non-owners.
+    const cache = key.startsWith("web/")
+      ? "public, max-age=86400, s-maxage=31536000, immutable"
+      : "private, max-age=3600";
     return new NextResponse(new Uint8Array(buf), {
       headers: {
         "Content-Type": MIME[ext] ?? "application/octet-stream",
-        "Cache-Control": "private, max-age=3600",
+        "Cache-Control": cache,
       },
     });
   } catch {
