@@ -60,6 +60,12 @@ railway up
 
 ---
 
+## 📦 Code backup (GitHub)
+
+The code lives in a **private** repo: https://github.com/sandeepdabi1/pictest
+To back up new work: ask Claude to "push", or run `git add -A && git commit -m "message" && git push`
+(pushing uses the GITHUB_TOKEN saved in web/.env.local).
+
 ## 🔐 Where your secrets live (KEEP PRIVATE)
 
 All passwords/keys are in **`web/.env.local`**.
