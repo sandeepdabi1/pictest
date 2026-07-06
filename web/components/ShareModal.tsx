@@ -13,14 +13,18 @@ export default function ShareModal({
   eventName,
   slug: initialSlug,
   allowGuestUploads = false,
+  privacyType = "big_public",
   onGuestUploadsChange,
+  onPrivacyChange,
   onClose,
 }: {
   eventId: string;
   eventName: string;
   slug: string;
   allowGuestUploads?: boolean;
+  privacyType?: string;
   onGuestUploadsChange?: (value: boolean) => void;
+  onPrivacyChange?: (value: string) => void;
   onClose: () => void;
 }) {
   const [slug, setSlug] = useState(initialSlug);
@@ -29,6 +33,26 @@ export default function ShareModal({
   const [rotating, setRotating] = useState(false);
   const [guestUploads, setGuestUploads] = useState(allowGuestUploads);
   const [savingUploads, setSavingUploads] = useState(false);
+  const [isPrivate, setIsPrivate] = useState(privacyType === "selfie_only");
+  const [savingPrivacy, setSavingPrivacy] = useState(false);
+
+  async function togglePrivacy() {
+    const next = !isPrivate;
+    setIsPrivate(next); // optimistic
+    setSavingPrivacy(true);
+    const value = next ? "selfie_only" : "big_public";
+    const res = await fetch(`/api/events/${eventId}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ privacy_type: value }),
+    }).catch(() => null);
+    setSavingPrivacy(false);
+    if (!res || !res.ok) {
+      setIsPrivate(!next); // revert on failure
+      return;
+    }
+    onPrivacyChange?.(value);
+  }
 
   useEffect(() => setOrigin(window.location.origin), []);
 
@@ -134,21 +158,39 @@ export default function ShareModal({
           </div>
         </div>
 
-        <label className="flex cursor-pointer items-start gap-3 border-t border-line pt-4">
-          <input
-            type="checkbox"
-            checked={guestUploads}
-            onChange={toggleGuestUploads}
-            disabled={savingUploads}
-            className="mt-0.5 h-4 w-4 shrink-0 accent-mark"
-          />
-          <span className="space-y-0.5">
-            <span className="block text-sm font-medium">Let guests add photos</span>
-            <span className="block text-xs text-muted">
-              Anyone with this link can contribute their own shots to the album.
+        <div className="space-y-3 border-t border-line pt-4">
+          <label className="flex cursor-pointer items-start gap-3">
+            <input
+              type="checkbox"
+              checked={guestUploads}
+              onChange={toggleGuestUploads}
+              disabled={savingUploads}
+              className="mt-0.5 h-4 w-4 shrink-0 accent-mark"
+            />
+            <span className="space-y-0.5">
+              <span className="block text-sm font-medium">Let guests add photos</span>
+              <span className="block text-xs text-muted">
+                Anyone with this link can contribute their own shots to the album.
+              </span>
             </span>
-          </span>
-        </label>
+          </label>
+          <label className="flex cursor-pointer items-start gap-3">
+            <input
+              type="checkbox"
+              checked={isPrivate}
+              onChange={togglePrivacy}
+              disabled={savingPrivacy}
+              className="mt-0.5 h-4 w-4 shrink-0 accent-mark"
+            />
+            <span className="space-y-0.5">
+              <span className="block text-sm font-medium">Private gallery (selfie required)</span>
+              <span className="block text-xs text-muted">
+                Guests can&apos;t browse the album — each person sees only the
+                photos they appear in, unlocked by a selfie.
+              </span>
+            </span>
+          </label>
+        </div>
       </div>
     </div>
   );

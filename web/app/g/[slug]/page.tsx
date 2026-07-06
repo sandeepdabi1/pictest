@@ -28,31 +28,40 @@ async function loadGallery(slug: string, folderParam?: string) {
   );
   if (!event) return null;
 
-  const folders = await query<FolderRow>(
-    `SELECT f.id, f.name, COUNT(p.id)::int AS photo_count
-       FROM folders f
-       LEFT JOIN photos p ON p.folder_id = f.id
-      WHERE f.event_id = $1
-      GROUP BY f.id
-      ORDER BY f.position, f.created_at`,
-    [event.id],
-  );
+  // Selfie-only privacy: guests never get a browsable list — no folder tabs,
+  // no preview grid, no cover photo in link previews. Each guest sees only
+  // their own matches, via /api/match on the find page.
+  const isPrivate = event.privacy_type === "selfie_only";
+
+  const folders = isPrivate
+    ? []
+    : await query<FolderRow>(
+        `SELECT f.id, f.name, COUNT(p.id)::int AS photo_count
+           FROM folders f
+           LEFT JOIN photos p ON p.folder_id = f.id
+          WHERE f.event_id = $1
+          GROUP BY f.id
+          ORDER BY f.position, f.created_at`,
+        [event.id],
+      );
   // Only honour a folder filter that actually belongs to this event.
   const activeFolder = folders.find((f) => f.id === folderParam)?.id ?? null;
   const folderClause = activeFolder ? `AND folder_id = $2` : ``;
   const params = activeFolder ? [event.id, activeFolder] : [event.id];
 
-  const photos = await query<PhotoRow>(
-    `SELECT id, original_filename, web_key, storage_key
-       FROM photos WHERE event_id = $1 ${folderClause}
-      ORDER BY uploaded_at DESC LIMIT 12`,
-    params,
-  );
+  const photos = isPrivate
+    ? []
+    : await query<PhotoRow>(
+        `SELECT id, original_filename, web_key, storage_key
+           FROM photos WHERE event_id = $1 ${folderClause}
+          ORDER BY uploaded_at DESC LIMIT 12`,
+        params,
+      );
   const [{ count }] = await query<{ count: number }>(
     `SELECT COUNT(*)::int AS count FROM photos WHERE event_id = $1 ${folderClause}`,
     params,
   );
-  return { event, photos, total: count, folders, activeFolder };
+  return { event, photos, total: count, folders, activeFolder, isPrivate };
 }
 
 export async function generateMetadata({
@@ -65,8 +74,11 @@ export async function generateMetadata({
   if (!data) return { title: "Event gallery" };
 
   const title = `${data.event.name} — find your photos`;
-  const description = `${data.total} photos from ${data.event.name}. One selfie finds every frame you're in — no app, no sign-up.`;
+  const description = data.isPrivate
+    ? `Private gallery for ${data.event.name}. Take a selfie to see the photos you're in — no app, no sign-up.`
+    : `${data.total} photos from ${data.event.name}. One selfie finds every frame you're in — no app, no sign-up.`;
   // First public (watermarked) web copy doubles as the WhatsApp/social preview.
+  // (Empty for private events — no photo may leak into link previews.)
   const cover = data.photos.find((p) => p.web_key?.startsWith("web/"))?.web_key;
   return {
     title,
@@ -92,7 +104,7 @@ export default async function GuestGallery({
   const { folder } = await searchParams;
   const data = await loadGallery(slug, folder);
   if (!data) notFound();
-  const { event, photos, total, folders, activeFolder } = data;
+  const { event, photos, total, folders, activeFolder, isPrivate } = data;
 
   return (
     <div className="space-y-14">
@@ -100,8 +112,17 @@ export default async function GuestGallery({
         <span className="eyebrow">You&apos;re on the guest list</span>
         <h1 className="font-display text-4xl tracking-tight sm:text-5xl">{event.name}</h1>
         <p className="mx-auto max-w-md text-lg leading-relaxed text-ink/75">
-          {total} {total === 1 ? "frame" : "frames"} from this event. Skip the scroll —
-          one selfie pulls every photo you&apos;re in.
+          {isPrivate ? (
+            <>
+              This gallery is private — each guest sees only the photos
+              they&apos;re in. One selfie unlocks yours.
+            </>
+          ) : (
+            <>
+              {total} {total === 1 ? "frame" : "frames"} from this event. Skip the scroll —
+              one selfie pulls every photo you&apos;re in.
+            </>
+          )}
         </p>
         <div className="flex justify-center pt-1">
           <a href={`/events/${event.id}/find`} className="btn btn-mark">
@@ -109,7 +130,8 @@ export default async function GuestGallery({
           </a>
         </div>
         <p className="eyebrow">
-          No app · no sign-up · downloads {event.allow_downloads ? "enabled" : "off"}
+          No app · no sign-up{isPrivate && " · private gallery"} · downloads{" "}
+          {event.allow_downloads ? "enabled" : "off"}
           {event.allow_guest_uploads && " · guests can add photos"}
         </p>
       </section>

@@ -7,13 +7,22 @@ export async function GET(
   { params }: { params: Promise<{ id: string }> },
 ) {
   const { id } = await params;
-  const [event] = await query(
-    `SELECT id, name, privacy_type, allow_downloads, allow_guest_uploads,
+  const [event] = await query<Record<string, unknown>>(
+    `SELECT id, name, photographer_id, privacy_type, allow_downloads, allow_guest_uploads,
             watermark_url, share_slug, created_at
        FROM events WHERE id = $1`,
     [id],
   );
   if (!event) return NextResponse.json({ error: "not found" }, { status: 404 });
+
+  // Owner-only: guests learn the event id from the find-page URL, and this
+  // response lists every photo key — it must never leak to non-owners. Guests
+  // get photos through /api/match (selfie) or the /g/<slug> gallery instead.
+  const user = await getCurrentUser();
+  if (!user || user.id !== event.photographer_id) {
+    return NextResponse.json({ error: "not found" }, { status: 404 });
+  }
+  delete event.photographer_id;
 
   const photos = await query(
     `SELECT id, original_filename, relative_path, storage_key, web_key,
@@ -36,8 +45,10 @@ export async function GET(
 }
 
 /**
- * Update event settings. Owner-only. Currently the toggles surfaced in the UI:
- * `allow_downloads` and `allow_guest_uploads`. Only the fields present in the
+ * Update event settings. Owner-only. Toggles surfaced in the UI:
+ * `allow_downloads`, `allow_guest_uploads`, and `privacy_type`
+ * ('big_public' = open gallery, 'selfie_only' = each guest must selfie-match;
+ * the guest page shows no browsable grid). Only the fields present in the
  * body are changed (COALESCE leaves the rest untouched).
  */
 export async function PATCH(
@@ -55,15 +66,19 @@ export async function PATCH(
     typeof body.allow_downloads === "boolean" ? body.allow_downloads : null;
   const allowGuestUploads =
     typeof body.allow_guest_uploads === "boolean" ? body.allow_guest_uploads : null;
+  const privacyType = ["big_public", "selfie_only"].includes(body.privacy_type)
+    ? body.privacy_type
+    : null;
 
   const [event] = await query(
     `UPDATE events
         SET allow_downloads     = COALESCE($3, allow_downloads),
-            allow_guest_uploads = COALESCE($4, allow_guest_uploads)
+            allow_guest_uploads = COALESCE($4, allow_guest_uploads),
+            privacy_type        = COALESCE($5, privacy_type)
       WHERE id = $1 AND photographer_id = $2
       RETURNING id, name, privacy_type, allow_downloads, allow_guest_uploads,
                 watermark_url, share_slug, created_at`,
-    [id, user.id, allowDownloads, allowGuestUploads],
+    [id, user.id, allowDownloads, allowGuestUploads, privacyType],
   );
   if (!event) return NextResponse.json({ error: "not found" }, { status: 404 });
   return NextResponse.json(event);

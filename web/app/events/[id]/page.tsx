@@ -397,8 +397,12 @@ export default function EventPage({ params }: { params: Promise<{ id: string }> 
           eventName={event.name}
           slug={event.share_slug}
           allowGuestUploads={event.allow_guest_uploads}
+          privacyType={event.privacy_type}
           onGuestUploadsChange={(v) =>
             setData((d) => (d ? { ...d, event: { ...d.event, allow_guest_uploads: v } } : d))
+          }
+          onPrivacyChange={(v) =>
+            setData((d) => (d ? { ...d, event: { ...d.event, privacy_type: v } } : d))
           }
           onClose={() => setShowShare(false)}
         />
