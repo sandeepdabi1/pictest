@@ -15,8 +15,13 @@ export default function FindPage({ params }: { params: Promise<{ id: string }> }
   const { id } = use(params);
   const [matches, setMatches] = useState<Match[] | null>(null);
   const [allowDownloads, setAllowDownloads] = useState(false);
+  const [eventInfo, setEventInfo] = useState<{ name: string; share_slug: string } | null>(null);
+  const [origin, setOrigin] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+
+  // Absolute origin for the WhatsApp share link (window isn't there during SSR).
+  useEffect(() => setOrigin(window.location.origin), []);
 
   // Keepers (favorites) + guest-identity gate.
   const [favorites, setFavorites] = useState<Set<string>>(new Set());
@@ -45,6 +50,7 @@ export default function FindPage({ params }: { params: Promise<{ id: string }> }
     } else {
       setMatches(json.matches);
       setAllowDownloads(json.allow_downloads);
+      setEventInfo(json.event ?? null);
     }
     setBusy(false);
   }
@@ -213,6 +219,37 @@ export default function FindPage({ params }: { params: Promise<{ id: string }> }
             </h2>
             <span className="eyebrow">tap a frame to mark a keeper</span>
           </div>
+
+          {matches.length > 0 && (
+            <div className="flex flex-wrap gap-2">
+              {allowDownloads && (
+                // Plain form POST: the browser streams the ZIP straight to disk.
+                <form method="POST" action="/api/download">
+                  <input type="hidden" name="eventId" value={id} />
+                  <input
+                    type="hidden"
+                    name="photoIds"
+                    value={matches.map((m) => m.photo_id).join(",")}
+                  />
+                  <button className="btn btn-mark">
+                    ↓ Download all ({matches.length})
+                  </button>
+                </form>
+              )}
+              {eventInfo && origin && (
+                <a
+                  href={`https://wa.me/?text=${encodeURIComponent(
+                    `I just found ${matches.length} photo${matches.length === 1 ? "" : "s"} of me from ${eventInfo.name} 📸 Find yours with a selfie — no app needed: ${origin}/g/${eventInfo.share_slug}`,
+                  )}`}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="btn btn-line"
+                >
+                  Share on WhatsApp
+                </a>
+              )}
+            </div>
+          )}
           <div
             className={`grid grid-cols-2 gap-1.5 sm:grid-cols-3 lg:grid-cols-4 ${
               allowDownloads ? "" : "no-save"

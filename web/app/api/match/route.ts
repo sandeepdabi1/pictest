@@ -14,8 +14,13 @@ export async function POST(req: NextRequest) {
   if (!eventId || !(selfie instanceof File)) {
     return NextResponse.json({ error: "eventId and selfie are required" }, { status: 400 });
   }
-  const [event] = await query<{ id: string; allow_downloads: boolean }>(
-    `SELECT id, allow_downloads FROM events WHERE id = $1`,
+  const [event] = await query<{
+    id: string;
+    name: string;
+    share_slug: string;
+    allow_downloads: boolean;
+  }>(
+    `SELECT id, name, share_slug, allow_downloads FROM events WHERE id = $1`,
     [eventId],
   );
   if (!event) return NextResponse.json({ error: "event not found" }, { status: 404 });
@@ -32,5 +37,10 @@ export async function POST(req: NextRequest) {
   }
 
   const matches = await matchSelfie(eventId, embedding);
-  return NextResponse.json({ allow_downloads: event.allow_downloads, matches });
+  return NextResponse.json({
+    allow_downloads: event.allow_downloads,
+    // For the results screen's share/download actions.
+    event: { name: event.name, share_slug: event.share_slug },
+    matches,
+  });
 }
