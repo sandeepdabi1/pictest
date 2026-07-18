@@ -38,7 +38,7 @@ export async function POST(req: NextRequest) {
   }
 
   const code = await issueOtp(identifier);
-  const message = `${code} is your PicTest login code. It expires in 10 minutes.`;
+  const message = `${code} is your WeSharePhotos login code. It expires in 10 minutes.`;
 
   const configured = channel === "email" ? emailConfigured() : smsConfigured();
   if (!configured) {
@@ -54,7 +54,7 @@ export async function POST(req: NextRequest) {
   }
 
   try {
-    if (channel === "email") await sendEmail(to, "Your PicTest login code", message);
+    if (channel === "email") await sendEmail(to, "Your WeSharePhotos login code", message);
     else await sendSms(to, message);
   } catch (err) {
     console.error("[otp] send failed:", err);

@@ -19,7 +19,7 @@ export async function sendEmail(to: string, subject: string, text: string): Prom
     auth: { user: process.env.SMTP_USER, pass: process.env.SMTP_PASS },
   });
   await transporter.sendMail({
-    from: process.env.SMTP_FROM ?? `PicTest <${process.env.SMTP_USER}>`,
+    from: process.env.SMTP_FROM ?? `WeSharePhotos <${process.env.SMTP_USER}>`,
     to,
     subject,
     text,

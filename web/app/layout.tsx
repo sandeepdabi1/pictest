@@ -27,13 +27,13 @@ export const metadata: Metadata = {
   metadataBase: new URL(
     process.env.APP_URL ?? process.env.NEXT_PUBLIC_APP_URL ?? "http://localhost:3000",
   ),
-  title: "PicTest — face-match photo delivery",
+  title: "WeSharePhotos — face-match photo delivery",
   description:
     "Photographers upload the album once. Guests find every frame they're in with a selfie.",
   openGraph: {
-    siteName: "PicTest",
+    siteName: "WeSharePhotos",
     type: "website",
-    title: "PicTest — face-match photo delivery",
+    title: "WeSharePhotos — face-match photo delivery",
     description:
       "Photographers upload the album once. Guests find every frame they're in with a selfie.",
   },
@@ -75,7 +75,7 @@ export default function RootLayout({
           <div className="mx-auto flex max-w-6xl items-center justify-between px-6 py-4">
             <a href="/" className="flex items-center gap-2.5">
               <SheetMark />
-              <span className="font-display text-lg font-medium tracking-tight">PicTest</span>
+              <span className="font-display text-lg font-medium tracking-tight">WeSharePhotos</span>
               <span className="eyebrow hidden sm:inline">/ the contact sheet</span>
             </a>
             <AuthNav />
@@ -86,7 +86,7 @@ export default function RootLayout({
 
         <footer className="rule">
           <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-2 px-6 py-6">
-            <span className="eyebrow">PicTest — face-match photo delivery</span>
+            <span className="eyebrow">WeSharePhotos — face-match photo delivery</span>
             <span className="eyebrow">Est. 2026</span>
           </div>
         </footer>

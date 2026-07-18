@@ -25,7 +25,7 @@ function escapeXml(s: string): string {
 
 /** A full-canvas SVG of diagonally tiled, semi-transparent repeated text. */
 function watermarkSvg(w: number, h: number, label: string): string {
-  const text = escapeXml(label).slice(0, 40) || "PicTest";
+  const text = escapeXml(label).slice(0, 40) || "WeSharePhotos";
   const fontSize = Math.max(16, Math.round(w / 38));
   const step = Math.round(fontSize * 9);
   const tiles: string[] = [];

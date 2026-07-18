@@ -96,7 +96,7 @@ export default function UnlockDownloads({
         amount: data.amount,
         currency: data.currency,
         order_id: data.orderId,
-        name: "PicTest",
+        name: "WeSharePhotos",
         description: `Unlock downloads · ${eventName}`,
         theme: { color: "#111111" },
         handler: async (r) => {
