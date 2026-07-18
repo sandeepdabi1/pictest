@@ -27,6 +27,21 @@ const LOCAL_DIR = path.resolve(
 const S3_BUCKET = process.env.AWS_S3_BUCKET ?? "";
 const S3_REGION = process.env.AWS_REGION ?? "ap-south-1";
 
+/**
+ * Resolve a storage key to an absolute path under LOCAL_DIR, rejecting any key
+ * that escapes the folder. Without this, a key like "x/../../../.env" would let
+ * a crafted /api/file request read arbitrary files off the server (path
+ * traversal). path.join alone does NOT stop "../" — path.resolve + this prefix
+ * check does.
+ */
+function localPath(key: string): string {
+  const dest = path.resolve(LOCAL_DIR, key);
+  if (dest !== LOCAL_DIR && !dest.startsWith(LOCAL_DIR + path.sep)) {
+    throw new Error("invalid storage key");
+  }
+  return dest;
+}
+
 // Lazy singleton: only constructed (and only validates config) when S3 is used.
 // Credentials come from the standard AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY
 // env vars via the SDK's default provider chain.
@@ -74,7 +89,7 @@ export async function putObject(key: string, data: Buffer): Promise<void> {
     );
     return;
   }
-  const dest = path.join(LOCAL_DIR, key);
+  const dest = localPath(key);
   await fs.mkdir(path.dirname(dest), { recursive: true });
   await fs.writeFile(dest, data);
 }
@@ -88,7 +103,7 @@ export async function getObject(key: string): Promise<Buffer> {
     const bytes = await res.Body!.transformToByteArray();
     return Buffer.from(bytes);
   }
-  return fs.readFile(path.join(LOCAL_DIR, key));
+  return fs.readFile(localPath(key));
 }
 
 /** Public URL the browser uses to fetch a stored object. */
@@ -114,7 +129,7 @@ export async function objectExists(key: string): Promise<boolean> {
     }
   }
   try {
-    await fs.access(path.join(LOCAL_DIR, key));
+    await fs.access(localPath(key));
     return true;
   } catch {
     return false;
