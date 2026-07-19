@@ -7,15 +7,45 @@ export interface DetectedFace {
   det_score: number;
 }
 
-async function postImage(endpoint: string, data: Buffer, filename: string) {
+// The worker is a single CPU-only instance (no GPU) — a request can occasionally
+// hit a transient blip (brief network hiccup, worker mid-restart) unrelated to
+// the image itself. One retry absorbs that without surfacing a failure to the
+// user for something that would have succeeded a second later. A genuine
+// rejection (bad image, no face found) comes back as 4xx and is not retried.
+async function postImageOnce(endpoint: string, data: Buffer, filename: string) {
   const form = new FormData();
   form.append("file", new Blob([new Uint8Array(data)]), filename);
-  const res = await fetch(`${AI_URL}${endpoint}`, { method: "POST", body: form });
-  if (!res.ok) {
-    const detail = await res.text().catch(() => res.statusText);
-    throw new Error(`AI worker ${endpoint} failed (${res.status}): ${detail}`);
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 45_000);
+  try {
+    const res = await fetch(`${AI_URL}${endpoint}`, {
+      method: "POST",
+      body: form,
+      signal: controller.signal,
+    });
+    if (!res.ok) {
+      const detail = await res.text().catch(() => res.statusText);
+      const err = new Error(`AI worker ${endpoint} failed (${res.status}): ${detail}`);
+      (err as Error & { status: number }).status = res.status;
+      throw err;
+    }
+    return await res.json();
+  } finally {
+    clearTimeout(timeout);
   }
-  return res.json();
+}
+
+async function postImage(endpoint: string, data: Buffer, filename: string) {
+  try {
+    return await postImageOnce(endpoint, data, filename);
+  } catch (err) {
+    // Only retry transient failures: network errors/timeouts, or 5xx from the
+    // worker. A 4xx (e.g. "no face detected") is a real answer — don't repeat it.
+    const status = (err as Error & { status?: number }).status;
+    if (status !== undefined && status < 500) throw err;
+    await new Promise((r) => setTimeout(r, 1500));
+    return postImageOnce(endpoint, data, filename);
+  }
 }
 
 /** Detect every face in a photo. */

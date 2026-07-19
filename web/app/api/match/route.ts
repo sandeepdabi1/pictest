@@ -4,6 +4,7 @@ import { embedSelfie } from "@/lib/ai";
 import { matchSelfie } from "@/lib/faces";
 
 export const runtime = "nodejs";
+export const maxDuration = 60;
 
 /** Multipart: eventId + selfie -> matching photos for that guest. */
 export async function POST(req: NextRequest) {
