@@ -1,8 +1,12 @@
 /**
  * Storage abstraction with two drivers, selected by STORAGE_DRIVER:
  *   - "local" (default): writes under ./.storage — zero-setup dev.
- *   - "s3": Amazon S3 — set AWS_REGION, AWS_S3_BUCKET, and credentials
+ *   - "s3": Amazon S3 or any S3-compatible service (Backblaze B2, MinIO…) —
+ *     set AWS_REGION, AWS_S3_BUCKET, and credentials
  *     (AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY) in .env.
+ *     For non-AWS providers also set S3_ENDPOINT, e.g.
+ *     https://s3.eu-central-003.backblazeb2.com (B2 keyID/appKey go in the
+ *     same AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY vars).
  *
  * key format: "<eventId>/<uuid>-<filename>" (web copies live under "web/").
  * The same keys work for both drivers, so switching is just an env change.
@@ -26,6 +30,8 @@ const LOCAL_DIR = path.resolve(
 
 const S3_BUCKET = process.env.AWS_S3_BUCKET ?? "";
 const S3_REGION = process.env.AWS_REGION ?? "ap-south-1";
+// Optional: S3-compatible endpoint (Backblaze B2, MinIO…). Empty → real AWS.
+const S3_ENDPOINT = process.env.S3_ENDPOINT ?? "";
 
 /**
  * Resolve a storage key to an absolute path under LOCAL_DIR, rejecting any key
@@ -51,7 +57,12 @@ function s3(): S3Client {
     if (!S3_BUCKET) {
       throw new Error("STORAGE_DRIVER=s3 but AWS_S3_BUCKET is not set");
     }
-    _s3 = new S3Client({ region: S3_REGION });
+    // forcePathStyle: bucket in the URL path, not the hostname — required by
+    // most S3-compatible providers and avoids per-bucket DNS quirks.
+    _s3 = new S3Client({
+      region: S3_REGION,
+      ...(S3_ENDPOINT ? { endpoint: S3_ENDPOINT, forcePathStyle: true } : {}),
+    });
   }
   return _s3;
 }

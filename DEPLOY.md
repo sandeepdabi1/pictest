@@ -9,7 +9,7 @@ it does **not** affect how the app runs.
 
 | What | URL |
 |------|-----|
-| Your website (what guests/photographers use) | https://pictest-sandeepdabi1s-projects.vercel.app |
+| Your website (what guests/photographers use) | https://www.wesharephotos.com |
 | AI worker (face matching, runs behind the scenes) | https://pictest-worker-production.up.railway.app |
 | AI worker health check | https://pictest-worker-production.up.railway.app/health |
 
@@ -21,7 +21,7 @@ it does **not** affect how the app runs.
 |-------|---------|--------------|
 | Website + login + uploads | **Vercel** | The app people see and click |
 | Database | **Neon** (Postgres) | Stores accounts, events, photo info |
-| Photo files | **AWS S3** (region `eu-north-1`) | Holds the actual image files |
+| Photo files | **Backblaze B2** (region `eu-central-003`) | Holds the actual image files |
 | Face matching | **Railway** (Python worker) | Powers "Find my photos" |
 
 The live database is **separate from your local computer**. Data you create on
@@ -57,6 +57,65 @@ railway up
   - To stop paying when you're not demoing: stop the service in the Railway
     dashboard. Face matching pauses; everything else stays up.
 - **Vercel, Neon, S3**: free tier is plenty for normal testing.
+
+---
+
+## 📦 Moving photo storage to Backblaze B2 (cheaper than S3)
+
+B2 costs ~$6/TB/month vs S3's ~$23, and speaks the same "S3" language, so the
+app already supports it — it's just an env-var change. Steps, in order:
+
+### 1. Things only you can do (in a browser)
+
+1. Sign up at https://www.backblaze.com/sign-up/cloud-storage (free — first 10GB costs nothing).
+2. Create a **Bucket**: name like `wesharephotos-photos`, **Private**, encryption off (default).
+3. Note the bucket's **Endpoint** shown on the Buckets page, e.g.
+   `s3.eu-central-003.backblazeb2.com`. The region is the middle bit: `eu-central-003`.
+4. Create an **Application Key** (App Keys page): allow access to just that
+   bucket, Read & Write. Save the **keyID** and **applicationKey** it shows you
+   (shown only once!).
+5. On the bucket's **CORS rules**, allow uploads from your site origin
+   (needed for direct browser uploads, same as the S3 CORS rule).
+
+### 2. Copy the photos over (safe — deletes nothing)
+
+Add these lines to `web/.env.local` (keep the AWS_* lines as they are for now):
+
+```
+B2_ENDPOINT=https://s3.eu-central-003.backblazeb2.com   # yours may differ
+B2_REGION=eu-central-003
+B2_BUCKET=wesharephotos-photos
+B2_KEY_ID=<keyID>
+B2_APP_KEY=<applicationKey>
+```
+
+Then from `web/`:
+
+```bash
+npm run migrate-b2 -- --dry-run   # preview what will be copied
+npm run migrate-b2                # copy S3 → B2 (safe to re-run; resumes)
+```
+
+### 3. Switch the app to B2
+
+In `web/.env.local` AND in the Vercel dashboard's Environment Variables,
+change the storage values to the B2 ones:
+
+```
+STORAGE_DRIVER=s3                                        # unchanged
+S3_ENDPOINT=https://s3.eu-central-003.backblazeb2.com    # NEW — this is the switch
+AWS_REGION=eu-central-003
+AWS_S3_BUCKET=wesharephotos-photos
+AWS_ACCESS_KEY_ID=<B2 keyID>
+AWS_SECRET_ACCESS_KEY=<B2 applicationKey>
+```
+
+Check it locally with `npm run check-s3`, then redeploy the site (see above).
+
+### 4. After a week of everything working
+
+Delete the old AWS bucket (or just leave it as a backup — storage on a few GB
+is pennies). If you delete it, also remove the old AWS keys in the IAM console.
 
 ---
 

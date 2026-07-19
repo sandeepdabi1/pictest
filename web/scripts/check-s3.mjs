@@ -18,6 +18,7 @@ const {
   AWS_S3_BUCKET,
   AWS_ACCESS_KEY_ID,
   AWS_SECRET_ACCESS_KEY,
+  S3_ENDPOINT = "", // set for S3-compatible providers (Backblaze B2, MinIO…)
 } = process.env;
 
 const fail = (msg) => {
@@ -29,8 +30,13 @@ if (!AWS_S3_BUCKET) fail("AWS_S3_BUCKET is empty in web/.env.local");
 if (!AWS_ACCESS_KEY_ID) fail("AWS_ACCESS_KEY_ID is empty in web/.env.local");
 if (!AWS_SECRET_ACCESS_KEY) fail("AWS_SECRET_ACCESS_KEY is empty in web/.env.local");
 
-console.log(`Testing bucket "${AWS_S3_BUCKET}" in ${AWS_REGION}…`);
-const s3 = new S3Client({ region: AWS_REGION });
+console.log(
+  `Testing bucket "${AWS_S3_BUCKET}" in ${AWS_REGION}${S3_ENDPOINT ? ` via ${S3_ENDPOINT}` : ""}…`,
+);
+const s3 = new S3Client({
+  region: AWS_REGION,
+  ...(S3_ENDPOINT ? { endpoint: S3_ENDPOINT, forcePathStyle: true } : {}),
+});
 const key = `healthcheck/${Date.now()}.txt`;
 const body = "pictest s3 ok";
 
