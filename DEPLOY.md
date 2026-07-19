@@ -56,66 +56,36 @@ railway up
 - **Railway** AI worker: ~$5/month while it's running.
   - To stop paying when you're not demoing: stop the service in the Railway
     dashboard. Face matching pauses; everything else stays up.
-- **Vercel, Neon, S3**: free tier is plenty for normal testing.
+- **Vercel, Neon, B2**: free tier is plenty for normal testing.
 
 ---
 
-## 📦 Moving photo storage to Backblaze B2 (cheaper than S3)
+## 📦 Photo storage: Backblaze B2
 
-B2 costs ~$6/TB/month vs S3's ~$23, and speaks the same "S3" language, so the
-app already supports it — it's just an env-var change. Steps, in order:
-
-### 1. Things only you can do (in a browser)
-
-1. Sign up at https://www.backblaze.com/sign-up/cloud-storage (free — first 10GB costs nothing).
-2. Create a **Bucket**: name like `wesharephotos-photos`, **Private**, encryption off (default).
-3. Note the bucket's **Endpoint** shown on the Buckets page, e.g.
-   `s3.eu-central-003.backblazeb2.com`. The region is the middle bit: `eu-central-003`.
-4. Create an **Application Key** (App Keys page): allow access to just that
-   bucket, Read & Write. Save the **keyID** and **applicationKey** it shows you
-   (shown only once!).
-5. On the bucket's **CORS rules**, allow uploads from your site origin
-   (needed for direct browser uploads, same as the S3 CORS rule).
-
-### 2. Copy the photos over (safe — deletes nothing)
-
-Add these lines to `web/.env.local` (keep the AWS_* lines as they are for now):
+Photos moved from AWS S3 to Backblaze B2 on 2026-07-19 (~4x cheaper, same
+"S3-compatible" API). The storage driver ([web/lib/storage.ts](web/lib/storage.ts))
+talks to B2 via the `S3_ENDPOINT` env var — present it points at B2, remove it
+and it talks to plain AWS S3. Current values (also set in the Vercel
+dashboard's Environment Variables):
 
 ```
-B2_ENDPOINT=https://s3.eu-central-003.backblazeb2.com   # yours may differ
-B2_REGION=eu-central-003
-B2_BUCKET=wesharephotos-photos
-B2_KEY_ID=<keyID>
-B2_APP_KEY=<applicationKey>
-```
-
-Then from `web/`:
-
-```bash
-npm run migrate-b2 -- --dry-run   # preview what will be copied
-npm run migrate-b2                # copy S3 → B2 (safe to re-run; resumes)
-```
-
-### 3. Switch the app to B2
-
-In `web/.env.local` AND in the Vercel dashboard's Environment Variables,
-change the storage values to the B2 ones:
-
-```
-STORAGE_DRIVER=s3                                        # unchanged
-S3_ENDPOINT=https://s3.eu-central-003.backblazeb2.com    # NEW — this is the switch
+STORAGE_DRIVER=s3
+S3_ENDPOINT=https://s3.eu-central-003.backblazeb2.com
 AWS_REGION=eu-central-003
-AWS_S3_BUCKET=wesharephotos-photos
+AWS_S3_BUCKET=wesharephotos
 AWS_ACCESS_KEY_ID=<B2 keyID>
 AWS_SECRET_ACCESS_KEY=<B2 applicationKey>
 ```
 
-Check it locally with `npm run check-s3`, then redeploy the site (see above).
+Check connectivity anytime with `npm run check-s3` (from `web/`).
 
-### 4. After a week of everything working
+The bucket needs a **CORS rule** allowing `GET/PUT/HEAD` from
+`https://www.wesharephotos.com` (and the bare domain) — without it, uploads
+fail with no clear error. If you ever recreate the bucket, re-add that rule.
 
-Delete the old AWS bucket (or just leave it as a backup — storage on a few GB
-is pennies). If you delete it, also remove the old AWS keys in the IAM console.
+The old AWS S3 bucket was emptied and is being decommissioned — no longer part
+of the stack. `web/scripts/migrate-s3-to-b2.mjs` (`npm run migrate-b2`) exists
+if you ever need to migrate storage providers again.
 
 ---
 
@@ -131,7 +101,7 @@ All passwords/keys are in **`web/.env.local`**.
 
 - This file is **gitignored** (never uploaded to GitHub) — keep it that way.
 - **Never paste its contents into a chat, email, or screenshot.**
-- It holds: database URL, AWS S3 keys, login secret, Vercel token, Railway token.
+- It holds: database URL, B2 storage keys, login secret, Vercel token, Railway token.
 
 The same values are also set as **Environment Variables** inside the Vercel and
 Railway dashboards (that's how the live site reads them).
@@ -146,5 +116,5 @@ Railway dashboards (that's how the live site reads them).
 4. **Find my photos** → snap/upload a selfie → matching photos appear, with
    **download** enabled.
 
-If "Find my photos" works, the whole stack (Vercel → Neon → S3 → Railway) is
+If "Find my photos" works, the whole stack (Vercel → Neon → B2 → Railway) is
 healthy.
