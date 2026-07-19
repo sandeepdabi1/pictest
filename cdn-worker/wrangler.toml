@@ -1,0 +1,12 @@
+name = "wesharephotos-img-cdn"
+main = "src/index.js"
+compatibility_date = "2024-11-01"
+
+routes = [
+  { pattern = "img.wesharephotos.com/*", zone_name = "wesharephotos.com" }
+]
+
+[vars]
+B2_ENDPOINT = "https://s3.eu-central-003.backblazeb2.com"
+B2_REGION = "eu-central-003"
+# B2_KEY_ID / B2_APP_KEY are secrets — set via `wrangler secret put`, not here.

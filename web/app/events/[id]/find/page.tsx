@@ -2,6 +2,7 @@
 
 import { use, useEffect, useRef, useState } from "react";
 import KeeperMark from "@/components/KeeperMark";
+import { fileUrl } from "@/lib/media";
 
 interface Match {
   photo_id: string;
@@ -261,7 +262,7 @@ export default function FindPage({ params }: { params: Promise<{ id: string }> }
               return (
                 <figure key={m.photo_id} className="frame">
                   {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img src={`/api/file/${m.web_key ?? m.storage_key}`} alt={m.original_filename} loading="lazy" />
+                  <img src={fileUrl(m.web_key ?? m.storage_key)} alt={m.original_filename} loading="lazy" />
 
                   {kept && <KeeperMark />}
 

@@ -1,7 +1,7 @@
 import { notFound } from "next/navigation";
 import type { Metadata } from "next";
 import { query } from "@/lib/db";
-import { isVideoFile } from "@/lib/media";
+import { fileUrl, isVideoFile } from "@/lib/media";
 import GuestUpload from "@/components/GuestUpload";
 
 export const runtime = "nodejs";
@@ -88,7 +88,7 @@ export async function generateMetadata({
       title,
       description,
       type: "website",
-      ...(cover && { images: [{ url: `/api/file/${cover}` }] }),
+      ...(cover && { images: [{ url: fileUrl(cover) }] }),
     },
     twitter: { card: cover ? "summary_large_image" : "summary", title, description },
   };
@@ -184,7 +184,7 @@ export default async function GuestGallery({
                 ) : (
                   // eslint-disable-next-line @next/next/no-img-element
                   <img
-                    src={`/api/file/${p.web_key ?? p.storage_key}`}
+                    src={fileUrl(p.web_key ?? p.storage_key)}
                     alt={p.original_filename}
                     loading="lazy"
                   />

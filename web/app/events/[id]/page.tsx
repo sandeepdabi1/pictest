@@ -4,7 +4,7 @@ import { use, useCallback, useEffect, useRef, useState } from "react";
 import ShareModal from "@/components/ShareModal";
 import UnlockDownloads from "@/components/UnlockDownloads";
 import { compressImage } from "@/lib/compress";
-import { isVideoFile } from "@/lib/media";
+import { fileUrl, isVideoFile } from "@/lib/media";
 
 interface Photo {
   id: string;
@@ -572,7 +572,7 @@ export default function EventPage({ params }: { params: Promise<{ id: string }> 
                   />
                 ) : (
                   // eslint-disable-next-line @next/next/no-img-element
-                  <img src={`/api/file/${p.web_key ?? p.storage_key}`} alt={p.original_filename} loading="lazy" />
+                  <img src={fileUrl(p.web_key ?? p.storage_key)} alt={p.original_filename} loading="lazy" />
                 )
               ) : (
                 // Not processed yet — show a placeholder instead of fetching the
