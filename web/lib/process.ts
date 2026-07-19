@@ -10,7 +10,7 @@
  *                                    server restart that interrupts an after() run)
  */
 import { query } from "@/lib/db";
-import { getObject, putObject, webKeyFor } from "@/lib/storage";
+import { getObject, putObject, webKeyFor, isVideoFile } from "@/lib/storage";
 import { detectFaces, toVectorLiteral, type DetectedFace } from "@/lib/ai";
 import { makeWebVersion } from "@/lib/watermark";
 
@@ -80,6 +80,21 @@ async function claimNextPending(eventId: string): Promise<PendingPhoto | null> {
 }
 
 async function processOne(photo: PendingPhoto): Promise<void> {
+  // Videos: no watermark (sharp is image-only) and no face detection (frame
+  // scanning is out of scope) — mark ready immediately. web_key = storage_key
+  // matches the "no separate web copy" convention, and /api/file streams video
+  // keys via presigned redirect instead of buffering them here.
+  if (isVideoFile(photo.storage_key)) {
+    await query(
+      `UPDATE photos
+          SET status = 'ready', indexed = false, error = NULL,
+              web_key = storage_key
+        WHERE id = $1`,
+      [photo.id],
+    );
+    return;
+  }
+
   let original: Buffer;
   try {
     original = await getObject(photo.storage_key);

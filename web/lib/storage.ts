@@ -73,10 +73,18 @@ const MIME: Record<string, string> = {
   png: "image/png",
   webp: "image/webp",
   gif: "image/gif",
+  mp4: "video/mp4",
+  m4v: "video/mp4",
+  mov: "video/quicktime",
+  webm: "video/webm",
 };
 function contentType(key: string): string {
   return MIME[key.split(".").pop()?.toLowerCase() ?? ""] ?? "application/octet-stream";
 }
+
+// Canonical definition lives in lib/media.ts (client-safe); re-exported here so
+// server code that already talks to storage gets it from one place.
+export { isVideoFile } from "@/lib/media";
 
 export function makeKey(eventId: string, filename: string): string {
   const safe = filename.replace(/[^\w.\-]/g, "_");
@@ -161,6 +169,23 @@ export async function presignUpload(
   return getSignedUrl(
     s3(),
     new PutObjectCommand({ Bucket: S3_BUCKET, Key: key }),
+    { expiresIn },
+  );
+}
+
+/**
+ * Presigned GET for streaming large objects (videos) straight from the bucket.
+ * /api/file 302-redirects video requests here so the bucket serves Range
+ * requests natively (seek/scrub) instead of buffering the whole file through a
+ * serverless function. Only meaningful on the s3 driver.
+ */
+export async function presignDownload(
+  key: string,
+  expiresIn = 3600,
+): Promise<string> {
+  return getSignedUrl(
+    s3(),
+    new GetObjectCommand({ Bucket: S3_BUCKET, Key: key }),
     { expiresIn },
   );
 }

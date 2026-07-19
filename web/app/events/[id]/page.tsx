@@ -4,6 +4,7 @@ import { use, useCallback, useEffect, useRef, useState } from "react";
 import ShareModal from "@/components/ShareModal";
 import UnlockDownloads from "@/components/UnlockDownloads";
 import { compressImage } from "@/lib/compress";
+import { isVideoFile } from "@/lib/media";
 
 interface Photo {
   id: string;
@@ -413,7 +414,7 @@ export default function EventPage({ params }: { params: Promise<{ id: string }> 
           ref={fileRef}
           type="file"
           multiple
-          accept="image/*"
+          accept="image/*,video/mp4,video/quicktime,video/webm,.mp4,.m4v,.mov,.webm"
           className="hidden"
           onChange={(e) => upload(e.target.files)}
         />
@@ -559,8 +560,20 @@ export default function EventPage({ params }: { params: Promise<{ id: string }> 
               onClick={organizing ? () => toggleSelect(p.id) : undefined}
             >
               {ready ? (
-                // eslint-disable-next-line @next/next/no-img-element
-                <img src={`/api/file/${p.web_key ?? p.storage_key}`} alt={p.original_filename} loading="lazy" />
+                isVideoFile(p.storage_key) ? (
+                  // Streams from storage via /api/file's presigned redirect;
+                  // preload="metadata" shows the first frame without pulling the file.
+                  <video
+                    src={`/api/file/${p.storage_key}`}
+                    controls
+                    playsInline
+                    preload="metadata"
+                    className="aspect-square w-full object-cover"
+                  />
+                ) : (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img src={`/api/file/${p.web_key ?? p.storage_key}`} alt={p.original_filename} loading="lazy" />
+                )
               ) : (
                 // Not processed yet — show a placeholder instead of fetching the
                 // full-res original (which has no watermark and is slow to load).
@@ -583,7 +596,7 @@ export default function EventPage({ params }: { params: Promise<{ id: string }> 
               <span className="data absolute bottom-1 left-1.5 z-[2] text-[10px] text-white/80 mix-blend-difference">
                 {String(i + 1).padStart(2, "0")}
               </span>
-              {ready && !p.indexed && !organizing && (
+              {ready && !p.indexed && !organizing && !isVideoFile(p.storage_key) && (
                 <span className="data absolute right-1 top-1 z-[2] bg-mark px-1 py-0.5 text-[9px] uppercase tracking-wider text-white">
                   no faces
                 </span>

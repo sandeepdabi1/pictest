@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { Readable } from "stream";
 import { ZipArchive } from "archiver";
 import { query } from "@/lib/db";
-import { getObject } from "@/lib/storage";
+import { getObject, isVideoFile } from "@/lib/storage";
 
 export const runtime = "nodejs";
 export const maxDuration = 60;
@@ -42,11 +42,14 @@ export async function POST(req: NextRequest) {
   }
 
   // event_id in the WHERE keeps a guest from smuggling other events' photo ids.
-  const photos = await query<{ storage_key: string; original_filename: string }>(
+  const rows = await query<{ storage_key: string; original_filename: string }>(
     `SELECT storage_key, original_filename
        FROM photos WHERE event_id = $1 AND id = ANY($2::uuid[])`,
     [eventId, ids],
   );
+  // Videos are excluded from the ZIP: one large file would blow the function's
+  // memory/duration budget. They stream individually via /api/file instead.
+  const photos = rows.filter((p) => !isVideoFile(p.storage_key));
   if (photos.length === 0) {
     return NextResponse.json({ error: "no downloadable photos" }, { status: 404 });
   }

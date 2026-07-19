@@ -1,6 +1,7 @@
 import { notFound } from "next/navigation";
 import type { Metadata } from "next";
 import { query } from "@/lib/db";
+import { isVideoFile } from "@/lib/media";
 import GuestUpload from "@/components/GuestUpload";
 
 export const runtime = "nodejs";
@@ -171,12 +172,23 @@ export default async function GuestGallery({
           >
             {photos.map((p, i) => (
               <figure key={p.id} className="frame">
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img
-                  src={`/api/file/${p.web_key ?? p.storage_key}`}
-                  alt={p.original_filename}
-                  loading="lazy"
-                />
+                {isVideoFile(p.storage_key) ? (
+                  // Streams from storage via /api/file's presigned redirect.
+                  <video
+                    src={`/api/file/${p.storage_key}`}
+                    controls
+                    playsInline
+                    preload="metadata"
+                    className="aspect-square w-full object-cover"
+                  />
+                ) : (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img
+                    src={`/api/file/${p.web_key ?? p.storage_key}`}
+                    alt={p.original_filename}
+                    loading="lazy"
+                  />
+                )}
                 <span className="data absolute bottom-1 left-1.5 text-[10px] text-white/80 mix-blend-difference">
                   {String(i + 1).padStart(2, "0")}
                 </span>

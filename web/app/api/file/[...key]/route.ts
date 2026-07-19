@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getObject } from "@/lib/storage";
+import { getObject, isVideoFile, presignDownload, storageDriver } from "@/lib/storage";
 import { query } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth";
 
@@ -11,6 +11,10 @@ const MIME: Record<string, string> = {
   png: "image/png",
   webp: "image/webp",
   gif: "image/gif",
+  mp4: "video/mp4",
+  m4v: "video/mp4",
+  mov: "video/quicktime",
+  webm: "video/webm",
 };
 
 /**
@@ -54,6 +58,22 @@ export async function GET(
       if (!isOwner && !photo.allow_downloads) {
         return NextResponse.json({ error: "downloads are disabled for this event" }, { status: 403 });
       }
+    }
+  }
+
+  // Videos: too big to buffer through a serverless function (memory + duration
+  // limits). On the s3 driver, 302 to a short-lived presigned bucket URL — the
+  // bucket then serves Range requests natively, so seeking works. The gating
+  // above has already run, so the redirect grants nothing extra.
+  if (isVideoFile(key) && storageDriver() === "s3") {
+    try {
+      const url = await presignDownload(key);
+      return NextResponse.redirect(url, {
+        // Don't let CDNs/browsers cache the redirect past the signature's life.
+        headers: { "Cache-Control": "private, max-age=600" },
+      });
+    } catch {
+      return NextResponse.json({ error: "not found" }, { status: 404 });
     }
   }
 
