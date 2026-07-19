@@ -22,6 +22,8 @@ it does **not** affect how the app runs.
 | Website + login + uploads | **Vercel** | The app people see and click |
 | Database | **Neon** (Postgres) | Stores accounts, events, photo info |
 | Photo files | **Backblaze B2** (region `eu-central-003`) | Holds the actual image files |
+| Public image CDN | **Cloudflare Worker** (`img.wesharephotos.com`) | Serves gallery images fast from edge cache; B2→Cloudflare egress is free |
+| DNS | **Cloudflare** (moved from GoDaddy 2026-07-19) | Manages all wesharephotos.com records incl. email |
 | Face matching | **Railway** (Python worker) | Powers "Find my photos" |
 
 The live database is **separate from your local computer**. Data you create on
@@ -48,6 +50,15 @@ cd ai-worker
 railway up
 ```
 (Use the Railway login token saved in `web/.env.local` if it asks.)
+
+### If you changed the IMAGE CDN (anything in `cdn-worker/`)
+```bash
+cd cdn-worker
+CLOUDFLARE_API_TOKEN=<from web/.env.local> CLOUDFLARE_ACCOUNT_ID=b92fe11e7a28b845e74afd9bd89eb0a5 npx wrangler deploy
+```
+Only the watermarked `web/` copies go through the CDN — originals and videos
+stay on the app's own gated `/api/file` route. Gallery pages pick the CDN via
+`NEXT_PUBLIC_IMG_CDN` (set in `web/.env.local` and Vercel).
 
 ---
 
