@@ -2,6 +2,7 @@
 
 import { useRef, useState } from "react";
 import { normalizePhone } from "@/lib/phone";
+import GoogleButton from "@/components/GoogleButton";
 import type { ConfirmationResult, RecaptchaVerifier } from "firebase/auth";
 
 type Channel = "email" | "phone";
@@ -232,6 +233,8 @@ export default function OtpLoginPage() {
           </button>
         </form>
       )}
+
+      <GoogleButton />
 
       <p className="text-center text-sm text-muted">
         Prefer a password?{" "}
