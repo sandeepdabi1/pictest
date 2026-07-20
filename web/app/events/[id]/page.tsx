@@ -410,11 +410,14 @@ export default function EventPage({ params }: { params: Promise<{ id: string }> 
       )}
 
       <div className="panel flex flex-wrap items-center gap-3 p-5">
+        {/* accept is image/*,video/* (not specific types/extensions) on purpose:
+            it keeps Android on the Photos picker with multi-select instead of the
+            Files picker, which on some phones offers no multi-select. */}
         <input
           ref={fileRef}
           type="file"
           multiple
-          accept="image/*,video/mp4,video/quicktime,video/webm,.mp4,.m4v,.mov,.webm"
+          accept="image/*,video/*"
           className="hidden"
           onChange={(e) => upload(e.target.files)}
         />
