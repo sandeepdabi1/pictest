@@ -27,6 +27,12 @@ function phoneErrorMessage(err: unknown): string {
       return "That code expired — request a new one.";
     case "auth/quota-exceeded":
       return "SMS temporarily unavailable — try email login for now.";
+    case "auth/billing-not-enabled":
+      return "Phone login needs Firebase billing (Blaze) enabled.";
+    case "auth/operation-not-allowed":
+      return "Phone sign-in isn't enabled in Firebase.";
+    case "auth/invalid-app-credential":
+      return "Phone verification (reCAPTCHA) failed — domain/config issue.";
     default:
       return "Could not send the code — try again.";
   }
