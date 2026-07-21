@@ -23,8 +23,12 @@ from insightface.app import FaceAnalysis
 
 MODEL_NAME = os.environ.get("INSIGHTFACE_MODEL", "buffalo_l")
 # Frames sampled per video. Higher = catches brief appearances but costs more
-# CPU on the single-instance worker. Evenly spaced across the whole clip.
-VIDEO_MAX_FRAMES = int(os.environ.get("VIDEO_MAX_FRAMES", "20"))
+# CPU/memory on the single-instance worker. Evenly spaced across the whole clip.
+VIDEO_MAX_FRAMES = int(os.environ.get("VIDEO_MAX_FRAMES", "12"))
+# Extracted frames are downscaled to this max edge before saving: the face
+# model resizes to 640x640 internally anyway, so a full 1080p/4K frame just
+# burns extra memory decoding a JPEG far bigger than the model ever uses.
+VIDEO_FRAME_MAX_EDGE = int(os.environ.get("VIDEO_FRAME_MAX_EDGE", "960"))
 # Two faces within this cosine distance are treated as the same person, so one
 # person appearing across many frames yields one embedding, not dozens.
 VIDEO_DEDUP_DISTANCE = float(os.environ.get("VIDEO_DEDUP_DISTANCE", "0.5"))
@@ -91,10 +95,14 @@ def _extract_frames(path: str, out_dir: str) -> list[str]:
         fps_expr = f"1/{interval:.4f}"
     else:
         fps_expr = "1/2"  # unknown duration -> one frame every 2s, capped below
+    # scale=960:-2 -> cap the long edge at 960px, keep aspect ratio (height
+    # rounds to even, which most codecs require); ffmpeg no-ops the filter if
+    # the source is already smaller.
+    scale = f"scale='min({VIDEO_FRAME_MAX_EDGE},iw)':'min({VIDEO_FRAME_MAX_EDGE},ih)':force_original_aspect_ratio=decrease"
     try:
         subprocess.run(
-            ["ffmpeg", "-nostdin", "-i", path, "-vf", f"fps={fps_expr}",
-             "-frames:v", str(VIDEO_MAX_FRAMES), "-q:v", "3",
+            ["ffmpeg", "-nostdin", "-i", path, "-vf", f"fps={fps_expr},{scale}",
+             "-frames:v", str(VIDEO_MAX_FRAMES), "-q:v", "4",
              os.path.join(out_dir, "f_%03d.jpg")],
             capture_output=True, timeout=FFMPEG_TIMEOUT,
         )
