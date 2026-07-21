@@ -11,6 +11,7 @@ Endpoints:
 """
 import os
 import glob
+import time
 import shutil
 import tempfile
 import subprocess
@@ -35,6 +36,11 @@ VIDEO_DEDUP_DISTANCE = float(os.environ.get("VIDEO_DEDUP_DISTANCE", "0.5"))
 # Hard caps so one pathological file can't hang the worker.
 DOWNLOAD_TIMEOUT = int(os.environ.get("VIDEO_DOWNLOAD_TIMEOUT", "90"))
 FFMPEG_TIMEOUT = int(os.environ.get("VIDEO_FFMPEG_TIMEOUT", "120"))
+# Total wall-clock budget for one /detect-video (download + extract + detect).
+# CPU face-detection is slow, and the calling web function is capped at 60s —
+# so we stop scanning frames once this is hit and return the faces found so
+# far, guaranteeing a timely response instead of one the caller has abandoned.
+DETECT_BUDGET_S = float(os.environ.get("VIDEO_DETECT_BUDGET", "45"))
 
 app = FastAPI(title="WeSharePhotos AI Worker")
 _engine: FaceAnalysis | None = None
@@ -177,6 +183,7 @@ def detect_video(payload: dict = Body(...)) -> dict:
     if not url:
         raise HTTPException(status_code=400, detail="url is required")
 
+    started = time.monotonic()
     with tempfile.TemporaryDirectory() as td:
         vid_path = os.path.join(td, "input")
         try:
@@ -190,13 +197,22 @@ def detect_video(payload: dict = Body(...)) -> dict:
 
         engine = get_engine()
         all_faces: list = []
+        scanned = 0
         for fp in frames:
+            # Stop once the wall-clock budget is spent — return what we have so
+            # the web caller gets an answer before it times out. Whatever wasn't
+            # scanned just isn't indexed; the video stays viewable regardless.
+            if time.monotonic() - started > DETECT_BUDGET_S:
+                break
             img = cv2.imread(fp)
             if img is not None:
                 all_faces.extend(engine.get(img))
+            scanned += 1
 
         unique = _dedup_faces(all_faces)
         return {
             "faces": [_serialize(f) for f in unique],
-            "frames_scanned": len(frames),
+            "frames_scanned": scanned,
+            "frames_total": len(frames),
+            "budget_hit": time.monotonic() - started > DETECT_BUDGET_S,
         }
