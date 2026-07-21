@@ -43,7 +43,16 @@ _engine: FaceAnalysis | None = None
 def get_engine() -> FaceAnalysis:
     global _engine
     if _engine is None:
-        engine = FaceAnalysis(name=MODEL_NAME, providers=["CPUExecutionProvider"])
+        # buffalo_l ships 5 models; we only ever read .normed_embedding/.bbox/
+        # .det_score, so the 2D/3D landmark and genderage models are pure
+        # wasted memory. allowed_modules skips loading them entirely — on a
+        # memory-constrained host this is the difference between the process
+        # surviving startup and getting OOM-killed.
+        engine = FaceAnalysis(
+            name=MODEL_NAME,
+            providers=["CPUExecutionProvider"],
+            allowed_modules=["detection", "recognition"],
+        )
         engine.prepare(ctx_id=-1, det_size=(640, 640))  # ctx_id=-1 -> CPU
         _engine = engine
     return _engine
