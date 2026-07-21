@@ -43,6 +43,7 @@ export default function EventPage({ params }: { params: Promise<{ id: string }> 
   const [uploading, setUploading] = useState(false);
   const [originalQuality, setOriginalQuality] = useState(false);
   const [progress, setProgress] = useState("");
+  const [bigBatchTip, setBigBatchTip] = useState<number | null>(null);
   const [showShare, setShowShare] = useState(false);
   // Folder view: "all" | "unsorted" | <folderId>.
   const [activeFolder, setActiveFolder] = useState<string>("all");
@@ -73,12 +74,23 @@ export default function EventPage({ params }: { params: Promise<{ id: string }> 
     return () => clearInterval(tick);
   }, [pendingCount, id, load]);
 
+  // Phone photo pickers (not the folder picker) get unreliable well before
+  // this many items — the OS hand-off itself can stall or silently drop the
+  // selection. Folder uploads (webkitRelativePath set on every file) aren't
+  // subject to that limit, so they're exempt.
+  const PICKER_WARN_THRESHOLD = 60;
+
   async function upload(files: FileList | null) {
     if (!files || files.length === 0) return;
-    setUploading(true);
 
     const originals = Array.from(files);
     const total = originals.length;
+    const isFolderUpload = Boolean(
+      (originals[0] as File & { webkitRelativePath?: string })?.webkitRelativePath,
+    );
+    setBigBatchTip(!isFolderUpload && total > PICKER_WARN_THRESHOLD ? total : null);
+
+    setUploading(true);
     // Captured once so flipping the checkbox mid-upload can't mix modes.
     const keepOriginal = originalQuality;
 
@@ -450,6 +462,27 @@ export default function EventPage({ params }: { params: Promise<{ id: string }> 
         </label>
         {progress && <span className="data text-sm text-muted">{progress}</span>}
       </div>
+
+      <p className="text-xs text-muted">
+        Uploading 100+ photos? For the smoothest experience, use{" "}
+        <strong>&quot;Upload a folder&quot;</strong> from a computer.
+      </p>
+
+      {bigBatchTip !== null && (
+        <div className="panel flex flex-wrap items-center justify-between gap-3 p-4">
+          <p className="text-sm text-muted">
+            <span className="text-mark">{bigBatchTip} photos selected</span> — phone photo pickers
+            can struggle with batches this big. It may still work, but for the smoothest
+            experience, upload from a computer using &quot;Upload a folder&quot; instead.
+          </p>
+          <button
+            onClick={() => setBigBatchTip(null)}
+            className="data shrink-0 text-xs uppercase tracking-wider text-muted hover:text-ink"
+          >
+            Got it
+          </button>
+        </div>
+      )}
 
       {/* Folder tabs + organize mode */}
       <div className="space-y-3">
