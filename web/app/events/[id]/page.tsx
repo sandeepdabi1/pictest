@@ -91,6 +91,10 @@ export default function EventPage({ params }: { params: Promise<{ id: string }> 
     setBigBatchTip(!isFolderUpload && total > PICKER_WARN_THRESHOLD ? total : null);
 
     setUploading(true);
+    // Everything below is guarded by try/finally so the buttons (disabled while
+    // `uploading`) always re-enable — a mid-upload throw used to leave them
+    // stuck disabled, so the picker wouldn't open until a full page reload.
+    try {
     // Captured once so flipping the checkbox mid-upload can't mix modes.
     const keepOriginal = originalQuality;
 
@@ -293,8 +297,13 @@ export default function EventPage({ params }: { params: Promise<{ id: string }> 
     }
 
     setProgress(`Done — ${ok} uploaded${failed ? ` · ${failed} failed (retry those)` : ""}.`);
-    setUploading(false);
-    load();
+    } catch (err) {
+      console.error("upload failed:", err);
+      setProgress("Upload failed — please try again.");
+    } finally {
+      setUploading(false);
+      load();
+    }
   }
 
   async function createFolder() {
