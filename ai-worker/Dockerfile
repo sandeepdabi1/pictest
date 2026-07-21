@@ -4,9 +4,12 @@ FROM python:3.11-slim
 # build-essential: insightface + stringzilla ship no prebuilt wheels for
 # linux/arm64, so pip compiles them from C/Cython source and needs a toolchain.
 # libglib2.0-0/libgl1/libgomp1: OpenCV + insightface runtime libs.
+# ffmpeg: decodes videos (incl. iPhone HEVC/.mov) for /detect-video frame
+# sampling — the bundled opencv decoders don't reliably handle HEVC.
 RUN apt-get update && apt-get install -y --no-install-recommends \
         build-essential \
         libglib2.0-0 libgl1 libgomp1 \
+        ffmpeg \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app

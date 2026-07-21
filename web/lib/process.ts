@@ -10,8 +10,15 @@
  *                                    server restart that interrupts an after() run)
  */
 import { query } from "@/lib/db";
-import { getObject, putObject, webKeyFor, isVideoFile } from "@/lib/storage";
-import { detectFaces, toVectorLiteral, type DetectedFace } from "@/lib/ai";
+import {
+  getObject,
+  putObject,
+  webKeyFor,
+  isVideoFile,
+  presignDownload,
+  storageDriver,
+} from "@/lib/storage";
+import { detectFaces, detectVideoFaces, toVectorLiteral, type DetectedFace } from "@/lib/ai";
 import { makeWebVersion } from "@/lib/watermark";
 
 const MAX_ATTEMPTS = 3;
@@ -80,18 +87,38 @@ async function claimNextPending(eventId: string): Promise<PendingPhoto | null> {
 }
 
 async function processOne(photo: PendingPhoto): Promise<void> {
-  // Videos: no watermark (sharp is image-only) and no face detection (frame
-  // scanning is out of scope) — mark ready immediately. web_key = storage_key
-  // matches the "no separate web copy" convention, and /api/file streams video
-  // keys via presigned redirect instead of buffering them here.
+  // Videos: no watermark (sharp is image-only). Faces are detected on sampled
+  // frames by the worker, which downloads the clip from a presigned URL so the
+  // large file never passes through this function. Best-effort: any failure
+  // (worker down/slow, undecodable/HEVC, or the local-disk driver) leaves the
+  // video viewable but not selfie-searchable — it never blocks or fails it.
   if (isVideoFile(photo.storage_key)) {
+    let faces: DetectedFace[] = [];
+    if (storageDriver() === "s3") {
+      try {
+        const url = await presignDownload(photo.storage_key);
+        const det = await detectVideoFaces(url);
+        faces = det.faces ?? [];
+      } catch (err) {
+        console.error(`video face-detect failed for ${photo.original_filename}:`, err);
+      }
+    }
     await query(
       `UPDATE photos
-          SET status = 'ready', indexed = false, error = NULL,
+          SET status = 'ready', indexed = $2, error = NULL,
               web_key = storage_key
         WHERE id = $1`,
-      [photo.id],
+      [photo.id, faces.length > 0],
     );
+    // Replace face rows so a retried video doesn't accumulate duplicates.
+    await query(`DELETE FROM faces WHERE photo_id = $1`, [photo.id]);
+    for (const f of faces) {
+      await query(
+        `INSERT INTO faces (photo_id, event_id, embedding, bbox, det_score)
+         VALUES ($1, $2, $3::vector, $4::jsonb, $5)`,
+        [photo.id, photo.event_id, toVectorLiteral(f.embedding), JSON.stringify(f.bbox), f.det_score],
+      );
+    }
     return;
   }
 

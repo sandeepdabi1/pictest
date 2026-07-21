@@ -56,6 +56,35 @@ export async function detectFaces(
   return postImage("/detect", data, filename);
 }
 
+/**
+ * Face-scan a video: the worker downloads it from `url` (a presigned storage
+ * URL, so the big file never flows through this app), samples frames, and
+ * returns the unique faces found. Own timeout (videos are slow on the CPU
+ * worker) — kept under the caller's route budget so a slow clip aborts cleanly
+ * and the video is simply left un-indexed rather than hanging the request.
+ */
+export async function detectVideoFaces(
+  url: string,
+): Promise<{ faces: DetectedFace[]; frames_scanned: number }> {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 55_000);
+  try {
+    const res = await fetch(`${AI_URL}/detect-video`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ url }),
+      signal: controller.signal,
+    });
+    if (!res.ok) {
+      const detail = await res.text().catch(() => res.statusText);
+      throw new Error(`AI worker /detect-video failed (${res.status}): ${detail}`);
+    }
+    return await res.json();
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
 /** Embed the single subject face in a selfie (largest face). */
 export async function embedSelfie(
   data: Buffer,
