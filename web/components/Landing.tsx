@@ -1,67 +1,75 @@
 import Reveal from "@/components/Reveal";
-import KeeperMark from "@/components/KeeperMark";
 
-/* Muted, photographic tones — evoke a contact sheet of frames without stock
-   photos (the brief rightly bans them). Swap any `tone` for a real <img> later. */
-const TONES = [
-  "linear-gradient(150deg,#cdc6b6,#948975)",
-  "linear-gradient(150deg,#d7c7ac,#a78c60)",
-  "linear-gradient(150deg,#b7b1a4,#7a7264)",
-  "linear-gradient(150deg,#c8bda6,#8a7a5b)",
-  "linear-gradient(150deg,#c2c4c0,#82817a)",
-  "linear-gradient(150deg,#d3c3a9,#9c8a6a)",
-  "linear-gradient(150deg,#bcb6a8,#6f685b)",
-  "linear-gradient(150deg,#cabfa8,#8f7d5e)",
-  "linear-gradient(150deg,#c6c0b2,#8b8474)",
-  "linear-gradient(150deg,#d9cbb2,#b0966e)",
-  "linear-gradient(150deg,#b9b3a5,#767061)",
-  "linear-gradient(150deg,#cdbfa6,#93805f)",
-];
-
-/* Hero contact sheet: tonal frames, three struck with the grease-pencil keeper
-   mark — the product's whole promise in one image. */
-function HeroSheet() {
-  const keepers = new Set([1, 6, 10]);
+/* The signature: the grease-pencil "keeper" circle draws itself around a
+   phrase — the darkroom mark bound to the type, not floating over an empty
+   frame. Stroke stays uniform while the ellipse stretches to the words. */
+function Marked({ children }: { children: React.ReactNode }) {
   return (
-    <div className="panel grain p-3 sm:p-4">
-      <div className="mb-3 flex items-center justify-between">
-        <span className="eyebrow">contact sheet / roll 06</span>
-        <span className="eyebrow">selfie · 3 keepers found</span>
-      </div>
-      <div className="grid grid-cols-4 gap-1.5">
-        {TONES.map((tone, i) => (
-          <figure key={i} className="frame zoom">
-            <span className="tone absolute inset-0" style={{ backgroundImage: tone }} />
-            <span className="data absolute bottom-1 left-1.5 z-[2] text-[10px] text-white/70 mix-blend-difference">
-              {21 + i}
-            </span>
-            {keepers.has(i) && <KeeperMark label={`.9${8 - (i % 3)}`} />}
-          </figure>
-        ))}
-      </div>
-    </div>
+    <span className="relative inline-block whitespace-nowrap">
+      <span className="relative z-[1]">{children}</span>
+      <svg
+        aria-hidden
+        viewBox="0 0 100 100"
+        preserveAspectRatio="none"
+        className="pointer-events-none absolute -left-[4%] -top-[16%] h-[132%] w-[108%]"
+      >
+        <ellipse
+          cx="50"
+          cy="50"
+          rx="47"
+          ry="40"
+          pathLength={1}
+          vectorEffect="non-scaling-stroke"
+          className="mark-draw"
+          transform="rotate(-3 50 50)"
+        />
+      </svg>
+    </span>
+  );
+}
+
+/* Contact-print corner registration marks — a real darkroom detail that reads
+   as craft without needing photography. */
+function CropMarks() {
+  const base = "pointer-events-none absolute h-4 w-4 opacity-30";
+  return (
+    <>
+      <span className={`${base} left-0 top-0 border-l border-t border-ink`} />
+      <span className={`${base} right-0 top-0 border-r border-t border-ink`} />
+      <span className={`${base} bottom-0 left-0 border-b border-l border-ink`} />
+      <span className={`${base} bottom-0 right-0 border-b border-r border-ink`} />
+    </>
   );
 }
 
 export default function Landing() {
   return (
     <div className="space-y-28 pb-10 sm:space-y-36">
-      {/* ---- HERO ------------------------------------------------------- */}
-      <section className="grid items-center gap-12 pt-4 lg:grid-cols-[1.05fr_0.95fr] lg:gap-16">
-        <Reveal className="space-y-7">
-          <span className="eyebrow">Face-match photo delivery · Est. 2026</span>
+      {/* ---- HERO: type-led, contact-print craft ----------------------- */}
+      <section className="grain relative -mx-2 px-2 pb-14 pt-10 sm:-mx-4 sm:px-4 sm:pb-20 sm:pt-16">
+        <CropMarks />
+        <Reveal className="mx-auto max-w-4xl">
+          <div className="mb-8 flex items-center justify-between">
+            <span className="eyebrow">Face-match photo delivery</span>
+            <span className="eyebrow hidden sm:block">Roll 06 · 36 exp.</span>
+          </div>
+
           <h1 className="display-hero">
-            Upload the take once.
-            <br />
             Every guest finds
             <br />
-            <span className="italic text-mark">the frames they&apos;re in.</span>
+            every frame{" "}
+            <span className="italic">
+              <Marked>they&apos;re in.</Marked>
+            </span>
           </h1>
-          <p className="max-w-md text-lg leading-relaxed text-ink/75">
-            The selfie is the search. Guests get their photos in seconds — no
-            scrolling ten thousand exposures, no app to install, nothing to sign up for.
+
+          <p className="mt-8 max-w-lg text-lg leading-relaxed text-ink/75">
+            The selfie is the search. Upload the take once — each guest snaps a
+            selfie and gets every photo, and every video, they appear in. No
+            scrolling ten thousand exposures. No app to install.
           </p>
-          <div className="flex flex-wrap items-center gap-3 pt-1">
+
+          <div className="mt-9 flex flex-wrap items-center gap-3">
             <a href="/register" className="btn btn-mark lift">
               Create a gallery
             </a>
@@ -69,51 +77,31 @@ export default function Landing() {
               See how it works
             </a>
           </div>
-          <p className="eyebrow pt-1">A guest? Open the link your photographer sent you.</p>
-        </Reveal>
 
-        <Reveal delay={120}>
-          <HeroSheet />
+          {/* EXIF-style baseline detail — darkroom vernacular, quiet craft. */}
+          <div className="mt-12 flex flex-wrap gap-x-8 gap-y-1 border-t border-line pt-4">
+            <span className="eyebrow">Selfie search</span>
+            <span className="eyebrow">One QR to share</span>
+            <span className="eyebrow">Photos + video</span>
+            <span className="eyebrow">No guest sign-up</span>
+          </div>
         </Reveal>
       </section>
 
-      {/* ---- SIGNATURE: the selfie is the search ----------------------- */}
+      {/* ---- SIGNATURE STATEMENT --------------------------------------- */}
       <section className="rule pt-16">
-        <Reveal className="grid gap-10 lg:grid-cols-[0.9fr_1.1fr] lg:items-center lg:gap-16">
-          <div className="space-y-5">
-            <span className="eyebrow">The signature</span>
-            <h2 className="display-2">
-              The selfie <span className="italic">is</span> the search.
-            </h2>
-            <p className="max-w-md leading-relaxed text-muted">
-              On upload, every face in the album is indexed. A guest snaps one
-              selfie and the contact sheet marks their keepers — matched by face,
-              not by scrolling. It works on video, too.
-            </p>
-          </div>
-
-          {/* selfie → matches, editorially staged */}
-          <div className="grid grid-cols-[auto_1fr] items-center gap-5 sm:gap-8">
-            <figure className="frame zoom h-24 w-24 shrink-0 rounded-sm sm:h-28 sm:w-28">
-              <span
-                className="tone absolute inset-0"
-                style={{ backgroundImage: "radial-gradient(120% 120% at 40% 30%,#d8c8ad,#8a7a5c)" }}
-              />
-              <span className="data absolute bottom-1 left-1.5 z-[2] text-[9px] uppercase tracking-wider text-white/80 mix-blend-difference">
-                selfie
-              </span>
-            </figure>
-            <div className="panel grain p-3">
-              <div className="grid grid-cols-4 gap-1.5">
-                {TONES.slice(0, 8).map((tone, i) => (
-                  <figure key={i} className="frame zoom">
-                    <span className="tone absolute inset-0" style={{ backgroundImage: tone }} />
-                    {(i === 2 || i === 5) && <KeeperMark label={`.9${7 - i % 2}`} />}
-                  </figure>
-                ))}
-              </div>
-            </div>
-          </div>
+        <Reveal className="mx-auto max-w-3xl text-center">
+          <span className="eyebrow">The idea</span>
+          <p className="display-2 mt-5 text-balance">
+            Ten thousand frames. One face.{" "}
+            <span className="italic text-mark">Seconds to find it.</span>
+          </p>
+          <p className="mx-auto mt-6 max-w-xl leading-relaxed text-muted">
+            On upload, every face in the album is indexed. A guest&apos;s selfie
+            becomes the query — the contact sheet marks their keepers by face, not
+            by endless scrolling. Private galleries stay closed until a face that
+            belongs opens them.
+          </p>
         </Reveal>
       </section>
 
@@ -183,10 +171,7 @@ export default function Landing() {
                 shooting, not sorting.
               </p>
               <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
-                <a
-                  href="/register"
-                  className="btn lift bg-paper text-ink hover:bg-mark hover:text-paper"
-                >
+                <a href="/register" className="btn lift bg-paper text-ink hover:bg-mark hover:text-paper">
                   Create a gallery
                 </a>
                 <a href="/login" className="btn lift border border-paper/25 text-paper hover:border-paper">
