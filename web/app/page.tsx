@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { useAuth } from "@/lib/useAuth";
-import KeeperMark from "@/components/KeeperMark";
+import Landing from "@/components/Landing";
 
 interface EventRow {
   id: string;
@@ -13,34 +13,8 @@ interface EventRow {
   created_at: string;
 }
 
-/* A decorative contact sheet for the hero: numbered frames, one keeper marked. */
-const SHEET = ["21", "21A", "22", "22A", "23", "23A", "24", "24A", "25", "25A", "26", "26A"];
-
-function ContactSheet() {
-  return (
-    <div className="panel p-3">
-      <div className="mb-2.5 flex items-center justify-between">
-        <span className="eyebrow">contact sheet / roll 06</span>
-        <span className="eyebrow">36 exp.</span>
-      </div>
-      <div className="grid grid-cols-4 gap-1.5">
-        {SHEET.map((n, i) => (
-          <figure
-            key={n}
-            className="frame"
-            style={{ backgroundColor: i % 3 === 1 ? "#e3dfd4" : "#eae8e1" }}
-          >
-            <span className="data absolute bottom-1 left-1.5 text-[10px] text-muted">{n}</span>
-            {i === 5 && <KeeperMark label="match .97" />}
-          </figure>
-        ))}
-      </div>
-    </div>
-  );
-}
-
 export default function Home() {
-  const { user, loading: authLoading } = useAuth();
+  const { user } = useAuth();
   const [events, setEvents] = useState<EventRow[]>([]);
   const [name, setName] = useState("");
   const [allowDownloads, setAllowDownloads] = useState(false);
@@ -71,62 +45,9 @@ export default function Home() {
     load();
   }
 
-  if (authLoading) return <p className="eyebrow">developing…</p>;
-
-  /* ---- Logged-out / guest landing: the thesis ---------------------------- */
-  if (!isPhotographer) {
-    return (
-      <div className="space-y-16">
-        <section className="grid items-center gap-10 lg:grid-cols-[1.1fr_0.9fr]">
-          <div className="space-y-7">
-            <span className="eyebrow">Face-match photo delivery · Est. 2026</span>
-            <h1 className="font-display text-5xl leading-[0.98] tracking-tight sm:text-6xl">
-              Every guest,
-              <br />
-              every photo
-              <br />
-              <span className="italic">they&apos;re in.</span>
-            </h1>
-            <p className="max-w-md text-lg leading-relaxed text-ink/75">
-              Photographers upload the take once. Each guest snaps a selfie and the
-              contact sheet marks their keepers — no scrolling ten thousand frames to
-              find a face.
-            </p>
-            <div className="flex flex-wrap items-center gap-3 pt-1">
-              <a href="/register" className="btn btn-mark">
-                Start an event
-              </a>
-              <a href="/login" className="btn btn-line">
-                Log in
-              </a>
-            </div>
-            <p className="eyebrow pt-1">
-              A guest? Open the link your photographer sent you.
-            </p>
-          </div>
-
-          <ContactSheet />
-        </section>
-
-        {/* A genuine sequence — a shoot's path from camera to keepers. */}
-        <section className="rule pt-10">
-          <div className="grid gap-8 sm:grid-cols-3">
-            {[
-              ["01", "Upload the take", "Drag in the full album — folders and all. Faces are indexed on ingest."],
-              ["02", "Share one QR", "Each event gets a QR and a link. Print it, project it, text it."],
-              ["03", "Guests mark keepers", "A selfie pulls every frame they appear in. They mark the ones to print."],
-            ].map(([no, title, body]) => (
-              <div key={no} className="space-y-2">
-                <span className="data text-mark">{no}</span>
-                <h3 className="font-display text-xl">{title}</h3>
-                <p className="text-sm leading-relaxed text-muted">{body}</p>
-              </div>
-            ))}
-          </div>
-        </section>
-      </div>
-    );
-  }
+  /* ---- Logged-out / guest landing (also shown while auth resolves, so
+     first-time visitors get the marketing page instantly, no flash) ------- */
+  if (!isPhotographer) return <Landing />;
 
   /* ---- Photographer dashboard -------------------------------------------- */
   return (

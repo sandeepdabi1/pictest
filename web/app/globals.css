@@ -88,6 +88,66 @@
   .frame img { width: 100%; height: 100%; object-fit: cover; display: block; }
 }
 
+/* ============================================================
+   Landing / editorial-cinematic layer
+   Elevates the contact-sheet identity for the marketing front
+   door: oversized display type, scroll reveals, film grain,
+   restrained micro-interactions. Motion respects reduced-motion.
+   ============================================================ */
+
+/* Oversized editorial hero type — Fraunces set very large + tight. */
+.display-hero {
+  font-family: var(--font-display);
+  font-weight: 500;
+  letter-spacing: -0.025em;
+  line-height: 0.92;
+  font-size: clamp(2.9rem, 8.5vw, 6.75rem);
+}
+.display-2 {
+  font-family: var(--font-display);
+  font-weight: 500;
+  letter-spacing: -0.02em;
+  line-height: 1.0;
+  font-size: clamp(2rem, 5vw, 3.5rem);
+}
+
+/* Scroll-reveal: sections rise and fade in as they enter the viewport. */
+.reveal {
+  opacity: 0;
+  transform: translateY(1.5rem);
+  transition: opacity 0.8s cubic-bezier(0.2, 0.6, 0.2, 1),
+    transform 0.8s cubic-bezier(0.2, 0.6, 0.2, 1);
+}
+.reveal.is-in { opacity: 1; transform: none; }
+
+/* Film grain — a whisper of texture for cinematic depth over flat paper. */
+.grain { position: relative; }
+.grain::after {
+  content: "";
+  position: absolute; inset: 0; pointer-events: none; z-index: 1;
+  opacity: 0.04; mix-blend-mode: multiply;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+}
+
+/* Interactive lift — CTAs and cards nudge up; frames breathe on hover. */
+.lift { transition: transform 0.2s ease, border-color 0.2s ease; }
+.lift:hover { transform: translateY(-2px); }
+.zoom > img, .zoom > .tone { transition: transform 0.7s cubic-bezier(0.2, 0.6, 0.2, 1); }
+.zoom:hover > img, .zoom:hover > .tone { transform: scale(1.045); }
+
+/* Animated underline for editorial text links. */
+.ulink {
+  background-image: linear-gradient(var(--color-mark), var(--color-mark));
+  background-size: 0% 1px; background-position: 0 100%; background-repeat: no-repeat;
+  transition: background-size 0.3s ease;
+}
+.ulink:hover { background-size: 100% 1px; }
+
+@media (prefers-reduced-motion: reduce) {
+  .reveal { opacity: 1; transform: none; transition: none; }
+  .lift:hover, .zoom:hover > img, .zoom:hover > .tone { transform: none; }
+}
+
 /* Anti-theft for download-gated events. */
 .no-save img { user-select: none; -webkit-user-select: none; -webkit-user-drag: none; pointer-events: none; }
 
