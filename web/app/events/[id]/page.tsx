@@ -3,6 +3,7 @@
 import { use, useCallback, useEffect, useRef, useState } from "react";
 import ShareModal from "@/components/ShareModal";
 import UnlockDownloads from "@/components/UnlockDownloads";
+import Lightbox from "@/components/Lightbox";
 import { compressImage } from "@/lib/compress";
 import { fileUrl, isVideoFile } from "@/lib/media";
 
@@ -44,6 +45,7 @@ export default function EventPage({ params }: { params: Promise<{ id: string }> 
   const [originalQuality, setOriginalQuality] = useState(false);
   const [progress, setProgress] = useState("");
   const [bigBatchTip, setBigBatchTip] = useState<number | null>(null);
+  const [lightboxIdx, setLightboxIdx] = useState<number | null>(null);
   const [showShare, setShowShare] = useState(false);
   // Folder view: "all" | "unsorted" | <folderId>.
   const [activeFolder, setActiveFolder] = useState<string>("all");
@@ -373,6 +375,8 @@ export default function EventPage({ params }: { params: Promise<{ id: string }> 
         : p.folder_id === activeFolder,
   );
   const unsortedCount = photos.filter((p) => p.folder_id === null).length;
+  // Only "ready" items are previewable; the lightbox navigates within this set.
+  const readyItems = visible.filter((p) => p.status === "ready");
 
   return (
     <div className="space-y-10">
@@ -599,19 +603,26 @@ export default function EventPage({ params }: { params: Promise<{ id: string }> 
           return (
             <figure
               key={p.id}
-              className={`frame ${organizing ? "cursor-pointer" : ""} ${
+              className={`frame ${organizing || ready ? "cursor-pointer" : ""} ${
                 isSelected ? "ring-2 ring-mark ring-offset-1" : ""
               }`}
-              onClick={organizing ? () => toggleSelect(p.id) : undefined}
+              onClick={
+                organizing
+                  ? () => toggleSelect(p.id)
+                  : ready
+                    ? () => setLightboxIdx(readyItems.findIndex((x) => x.id === p.id))
+                    : undefined
+              }
             >
               {ready ? (
                 isVideoFile(p.storage_key) ? (
-                  // Streams from storage via /api/file's presigned redirect;
-                  // preload="metadata" shows the first frame without pulling the file.
+                  // Muted first-frame preview; the tap opens the lightbox (which
+                  // plays it with sound). No inline controls so the tap isn't
+                  // swallowed by a play button.
                   <video
                     src={`/api/file/${p.storage_key}`}
-                    controls
                     playsInline
+                    muted
                     preload="metadata"
                     className="aspect-square w-full object-cover"
                   />
@@ -638,6 +649,14 @@ export default function EventPage({ params }: { params: Promise<{ id: string }> 
                   ✓
                 </span>
               )}
+              {ready && isVideoFile(p.storage_key) && (
+                // Play glyph so a muted still frame reads as a video.
+                <span className="pointer-events-none absolute inset-0 z-[2] flex items-center justify-center">
+                  <span className="grid h-10 w-10 place-items-center rounded-full bg-ink/50 text-lg text-white backdrop-blur-sm">
+                    ▶
+                  </span>
+                </span>
+              )}
               <span className="data absolute bottom-1 left-1.5 z-[2] text-[10px] text-white/80 mix-blend-difference">
                 {String(i + 1).padStart(2, "0")}
               </span>
@@ -662,6 +681,16 @@ export default function EventPage({ params }: { params: Promise<{ id: string }> 
           </p>
         )}
       </div>
+
+      {lightboxIdx !== null && readyItems[lightboxIdx] && (
+        <Lightbox
+          items={readyItems}
+          index={lightboxIdx}
+          onIndex={setLightboxIdx}
+          onClose={() => setLightboxIdx(null)}
+          allowDownloads
+        />
+      )}
     </div>
   );
 }

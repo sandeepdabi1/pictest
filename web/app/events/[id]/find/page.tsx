@@ -2,6 +2,7 @@
 
 import { use, useEffect, useRef, useState } from "react";
 import KeeperMark from "@/components/KeeperMark";
+import Lightbox from "@/components/Lightbox";
 import { fileUrl, isVideoFile } from "@/lib/media";
 
 interface Match {
@@ -20,6 +21,7 @@ export default function FindPage({ params }: { params: Promise<{ id: string }> }
   const [origin, setOrigin] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [lightIdx, setLightIdx] = useState<number | null>(null);
 
   // Absolute origin for the WhatsApp share link (window isn't there during SSR).
   useEffect(() => setOrigin(window.location.origin), []);
@@ -271,7 +273,13 @@ export default function FindPage({ params }: { params: Promise<{ id: string }> }
                     />
                   ) : (
                     // eslint-disable-next-line @next/next/no-img-element
-                    <img src={fileUrl(m.web_key ?? m.storage_key)} alt={m.original_filename} loading="lazy" />
+                    <img
+                      src={fileUrl(m.web_key ?? m.storage_key)}
+                      alt={m.original_filename}
+                      loading="lazy"
+                      className="cursor-pointer"
+                      onClick={() => setLightIdx(matches.findIndex((x) => x.photo_id === m.photo_id))}
+                    />
                   )}
 
                   {kept && <KeeperMark />}
@@ -348,6 +356,21 @@ export default function FindPage({ params }: { params: Promise<{ id: string }> }
             </div>
           </form>
         </div>
+      )}
+
+      {lightIdx !== null && matches && matches[lightIdx] && (
+        <Lightbox
+          items={matches.map((m) => ({
+            id: m.photo_id,
+            storage_key: m.storage_key,
+            web_key: m.web_key,
+            original_filename: m.original_filename,
+          }))}
+          index={lightIdx}
+          onIndex={setLightIdx}
+          onClose={() => setLightIdx(null)}
+          allowDownloads={allowDownloads}
+        />
       )}
     </div>
   );
