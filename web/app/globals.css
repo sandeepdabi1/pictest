@@ -18,7 +18,7 @@
   --color-ink:     #17150f; /* warm near-black ink */
   --color-muted:   #6b675c; /* caption taupe */
   --color-line:    #17150f24; /* ~14% ink — hairline gutter */
-  --color-mark:    #e4431f; /* grease-pencil select red, used with restraint */
+  --color-mark:    #8a2e2a; /* deep oxblood — the grease-pencil "keeper" mark */
 }
 
 @layer base {
