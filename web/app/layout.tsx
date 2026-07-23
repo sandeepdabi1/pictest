@@ -1,24 +1,22 @@
 import type { Metadata } from "next";
-import { Fraunces, Hanken_Grotesk, Space_Mono } from "next/font/google";
+import { Bricolage_Grotesque, Inter, JetBrains_Mono } from "next/font/google";
 import { Analytics } from "@vercel/analytics/next";
 import "./globals.css";
 import AuthNav from "@/components/AuthNav";
 
-const display = Fraunces({
+const display = Bricolage_Grotesque({
   subsets: ["latin"],
-  style: ["normal", "italic"],
-  variable: "--font-fraunces",
+  variable: "--font-display-face",
   display: "swap",
 });
-const body = Hanken_Grotesk({
+const body = Inter({
   subsets: ["latin"],
-  variable: "--font-hanken",
+  variable: "--font-body-face",
   display: "swap",
 });
-const mono = Space_Mono({
+const mono = JetBrains_Mono({
   subsets: ["latin"],
-  weight: ["400", "700"],
-  variable: "--font-space",
+  variable: "--font-mono-face",
   display: "swap",
 });
 
@@ -71,12 +69,11 @@ export default function RootLayout({
   return (
     <html lang="en" className={`${display.variable} ${body.variable} ${mono.variable}`}>
       <body className="flex min-h-screen flex-col">
-        <header className="sticky top-0 z-10 border-b border-line bg-paper/85 backdrop-blur">
+        <header className="sticky top-0 z-30 border-b border-line bg-paper/70 backdrop-blur-xl">
           <div className="mx-auto flex max-w-6xl items-center justify-between px-6 py-4">
-            <a href="/" className="flex items-center gap-2.5">
+            <a href="/" className="group flex items-center gap-2.5">
               <SheetMark />
-              <span className="font-display text-lg font-medium tracking-tight">WeSharePhotos</span>
-              <span className="eyebrow hidden sm:inline">/ the contact sheet</span>
+              <span className="font-display text-lg font-semibold tracking-tight">WeSharePhotos</span>
             </a>
             <AuthNav />
           </div>
@@ -84,12 +81,6 @@ export default function RootLayout({
 
         <main className="mx-auto w-full max-w-6xl flex-1 px-6 py-10 sm:py-14">{children}</main>
 
-        <footer className="rule">
-          <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-2 px-6 py-6">
-            <span className="eyebrow">WeSharePhotos — face-match photo delivery</span>
-            <span className="eyebrow">Est. 2026</span>
-          </div>
-        </footer>
         <Analytics />
       </body>
     </html>
