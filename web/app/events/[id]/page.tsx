@@ -623,7 +623,7 @@ export default function EventPage({ params }: { params: Promise<{ id: string }> 
                 // Not processed yet — show a placeholder instead of fetching the
                 // full-res original (which has no watermark and is slow to load).
                 <div
-                  className="data flex aspect-square items-center justify-center bg-black/[0.04] text-[10px] uppercase tracking-wider text-muted"
+                  className="data flex aspect-square items-center justify-center bg-white/[0.04] text-[10px] uppercase tracking-wider text-muted"
                   title={p.error ?? undefined}
                 >
                   {p.status === "failed" ? "failed" : "processing…"}
