@@ -1,8 +1,9 @@
 import { notFound } from "next/navigation";
 import type { Metadata } from "next";
 import { query } from "@/lib/db";
-import { fileUrl, isVideoFile } from "@/lib/media";
+import { fileUrl } from "@/lib/media";
 import GuestUpload from "@/components/GuestUpload";
+import GuestPeek from "@/components/GuestPeek";
 
 export const runtime = "nodejs";
 
@@ -109,9 +110,9 @@ export default async function GuestGallery({
 
   return (
     <div className="space-y-14">
-      <section className="space-y-6 text-center">
+      <section className="space-y-6 pt-4 text-center">
         <span className="eyebrow">You&apos;re on the guest list</span>
-        <h1 className="font-display text-4xl tracking-tight sm:text-5xl">{event.name}</h1>
+        <h1 className="display-hero mx-auto max-w-3xl">{event.name}</h1>
         <p className="mx-auto max-w-md text-lg leading-relaxed text-ink/75">
           {isPrivate ? (
             <>
@@ -125,9 +126,12 @@ export default async function GuestGallery({
             </>
           )}
         </p>
-        <div className="flex justify-center pt-1">
-          <a href={`/events/${event.id}/find`} className="btn btn-mark">
-            Find my photos →
+        <div className="flex justify-center pt-2">
+          <a href={`/events/${event.id}/find`} className="btn btn-mark btn-lg lift group">
+            Find my photos
+            <span aria-hidden className="transition-transform duration-300 group-hover:translate-x-1">
+              →
+            </span>
           </a>
         </div>
         <p className="eyebrow">
@@ -165,36 +169,7 @@ export default async function GuestGallery({
             <span className="eyebrow">A peek at the sheet</span>
             <span className="eyebrow">{total} exp.</span>
           </div>
-          <div
-            className={`grid grid-cols-3 gap-1.5 sm:grid-cols-4 lg:grid-cols-6 ${
-              event.allow_downloads ? "" : "no-save"
-            }`}
-          >
-            {photos.map((p, i) => (
-              <figure key={p.id} className="frame">
-                {isVideoFile(p.storage_key) ? (
-                  // Streams from storage via /api/file's presigned redirect.
-                  <video
-                    src={`/api/file/${p.storage_key}`}
-                    controls
-                    playsInline
-                    preload="metadata"
-                    className="aspect-square w-full object-cover"
-                  />
-                ) : (
-                  // eslint-disable-next-line @next/next/no-img-element
-                  <img
-                    src={fileUrl(p.web_key ?? p.storage_key)}
-                    alt={p.original_filename}
-                    loading="lazy"
-                  />
-                )}
-                <span className="data absolute bottom-1 left-1.5 text-[10px] text-white/80 mix-blend-difference">
-                  {String(i + 1).padStart(2, "0")}
-                </span>
-              </figure>
-            ))}
-          </div>
+          <GuestPeek photos={photos} allowDownloads={event.allow_downloads} />
           {total > photos.length && (
             <p className="text-center text-sm text-muted">
               + {total - photos.length} more — find yours with a selfie above.
