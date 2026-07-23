@@ -3,6 +3,7 @@
 import { useRef, useState } from "react";
 import { normalizePhone } from "@/lib/phone";
 import GoogleButton from "@/components/GoogleButton";
+import AuthShell from "@/components/AuthShell";
 import type { ConfirmationResult, RecaptchaVerifier } from "firebase/auth";
 
 type Channel = "email" | "phone";
@@ -155,13 +156,24 @@ export default function OtpLoginPage() {
   const channels: Channel[] = PHONE_ENABLED ? ["email", "phone"] : ["email"];
 
   return (
-    <div className="mx-auto max-w-sm space-y-8 py-6">
-      <div className="space-y-2">
-        <span className="eyebrow">Studio access</span>
-        <h1 className="font-display text-3xl tracking-tight">Log in with a code</h1>
-        <p className="text-sm text-muted">No password — we send a 6-digit code.</p>
-      </div>
-
+    <AuthShell
+      eyebrow="Studio access"
+      title="Log in with a code"
+      subtitle="No password — we send a 6-digit code."
+      footer={
+        <>
+          Prefer a password?{" "}
+          <a href="/login" className="text-ink underline decoration-mark underline-offset-4">
+            Log in
+          </a>{" "}
+          ·{" "}
+          <a href="/register" className="text-ink underline decoration-mark underline-offset-4">
+            Sign up
+          </a>
+        </>
+      }
+    >
+      <div className="space-y-6">
       {channels.length > 1 && (
         <div className="flex border border-line">
           {channels.map((c) => (
@@ -187,7 +199,7 @@ export default function OtpLoginPage() {
       )}
 
       {!sent ? (
-        <form onSubmit={requestCode} className="space-y-5 border border-line bg-paper-2 p-6">
+        <form onSubmit={requestCode} className="space-y-5">
           <label className="block">
             <span className="label">{channel === "email" ? "Email" : "Mobile number"}</span>
             <input
@@ -205,7 +217,7 @@ export default function OtpLoginPage() {
           </button>
         </form>
       ) : (
-        <form onSubmit={verifyCode} className="space-y-5 border border-line bg-paper-2 p-6">
+        <form onSubmit={verifyCode} className="space-y-5">
           <p className="text-sm text-muted">{notice}</p>
           <label className="block">
             <span className="label">6-digit code</span>
@@ -242,19 +254,9 @@ export default function OtpLoginPage() {
 
       <GoogleButton />
 
-      <p className="text-center text-sm text-muted">
-        Prefer a password?{" "}
-        <a href="/login" className="text-ink underline decoration-mark underline-offset-4">
-          Log in
-        </a>{" "}
-        ·{" "}
-        <a href="/register" className="text-ink underline decoration-mark underline-offset-4">
-          Sign up
-        </a>
-      </p>
-
       {/* Invisible reCAPTCHA mount for Firebase phone auth (no visual footprint). */}
       <div id="recaptcha-container" />
-    </div>
+      </div>
+    </AuthShell>
   );
 }

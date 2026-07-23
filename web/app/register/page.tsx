@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import GoogleButton from "@/components/GoogleButton";
+import AuthShell from "@/components/AuthShell";
 
 export default function RegisterPage() {
   const [name, setName] = useState("");
@@ -29,13 +30,20 @@ export default function RegisterPage() {
   }
 
   return (
-    <div className="mx-auto max-w-sm space-y-8 py-6">
-      <div className="space-y-2">
-        <span className="eyebrow">Open a studio</span>
-        <h1 className="font-display text-3xl tracking-tight">Create your account</h1>
-        <p className="text-sm text-muted">Host events and deliver albums by face.</p>
-      </div>
-      <form onSubmit={submit} className="space-y-5 border border-line bg-paper-2 p-6">
+    <AuthShell
+      eyebrow="Open a studio"
+      title="Create your account"
+      subtitle="Host events and deliver albums by face."
+      footer={
+        <>
+          Already have an account?{" "}
+          <a href="/login" className="text-ink underline decoration-mark underline-offset-4">
+            Log in
+          </a>
+        </>
+      }
+    >
+      <form onSubmit={submit} className="space-y-5">
         <label className="block">
           <span className="label">Name / studio</span>
           <input value={name} onChange={(e) => setName(e.target.value)} className="field" required />
@@ -74,12 +82,6 @@ export default function RegisterPage() {
           Or get a one-time code by email / SMS
         </a>
       </form>
-      <p className="text-center text-sm text-muted">
-        Already have an account?{" "}
-        <a href="/login" className="text-ink underline decoration-mark underline-offset-4">
-          Log in
-        </a>
-      </p>
-    </div>
+    </AuthShell>
   );
 }

@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import GoogleButton from "@/components/GoogleButton";
+import AuthShell from "@/components/AuthShell";
 
 export default function LoginPage() {
   const [email, setEmail] = useState("");
@@ -40,12 +41,19 @@ export default function LoginPage() {
   }
 
   return (
-    <div className="mx-auto max-w-sm space-y-8 py-6">
-      <div className="space-y-2">
-        <span className="eyebrow">Studio access</span>
-        <h1 className="font-display text-3xl tracking-tight">Log in</h1>
-      </div>
-      <form onSubmit={submit} className="space-y-5 border border-line bg-paper-2 p-6">
+    <AuthShell
+      eyebrow="Studio access"
+      title="Log in"
+      footer={
+        <>
+          No account?{" "}
+          <a href="/register" className="text-ink underline decoration-mark underline-offset-4">
+            Sign up
+          </a>
+        </>
+      }
+    >
+      <form onSubmit={submit} className="space-y-5">
         <label className="block">
           <span className="label">Email</span>
           <input
@@ -78,12 +86,6 @@ export default function LoginPage() {
           Or get a one-time code by email / SMS
         </a>
       </form>
-      <p className="text-center text-sm text-muted">
-        No account?{" "}
-        <a href="/register" className="text-ink underline decoration-mark underline-offset-4">
-          Sign up
-        </a>
-      </p>
-    </div>
+    </AuthShell>
   );
 }
