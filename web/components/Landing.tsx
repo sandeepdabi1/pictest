@@ -70,10 +70,13 @@ export default function Landing() {
           </p>
 
           <div className="mt-9 flex flex-wrap items-center gap-3">
-            <a href="/register" className="btn btn-mark lift">
+            <a href="/register" className="btn btn-mark btn-lg lift group">
               Create a gallery
+              <span aria-hidden className="transition-transform duration-300 group-hover:translate-x-1">
+                →
+              </span>
             </a>
-            <a href="#how" className="btn btn-line lift">
+            <a href="#how" className="btn btn-line btn-lg lift">
               See how it works
             </a>
           </div>

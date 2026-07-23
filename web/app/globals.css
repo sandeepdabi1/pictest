@@ -49,19 +49,34 @@
   /* Hairline rule = contact-sheet gutter. */
   .rule { border-top: 1px solid var(--color-line); }
 
-  /* Buttons: primary is solid ink that turns grease-red on hover (the "mark"). */
+  /* Buttons — editorial, sharp-cornered. On hover a second tone sweeps up to
+     fill, via a two-tone background (no pseudo-elements, so it works with plain
+     text children everywhere in the app). */
   .btn {
-    display: inline-flex; align-items: center; gap: 0.5rem;
-    font-size: 0.875rem; font-weight: 500;
-    padding: 0.62rem 1.15rem; border-radius: 2px;
-    transition: background-color .15s ease, color .15s ease, border-color .15s ease;
+    display: inline-flex; align-items: center; justify-content: center; gap: 0.55rem;
+    font-size: 0.9rem; font-weight: 500; letter-spacing: 0.005em;
+    padding: 0.8rem 1.5rem; border-radius: 2px;
     cursor: pointer; white-space: nowrap;
+    background-size: 100% 220%; background-position: 0 0;
+    transition: background-position .45s cubic-bezier(.45,0,.15,1),
+                color .25s ease, border-color .25s ease, transform .2s ease;
   }
-  .btn-mark { background: var(--color-ink); color: var(--color-paper); }
-  .btn-mark:hover { background: var(--color-mark); }
-  .btn-line { border: 1px solid var(--color-line); color: var(--color-ink); }
-  .btn-line:hover { border-color: var(--color-ink); }
-  .btn:disabled { opacity: .45; cursor: default; }
+  /* Larger, more confident sizing for hero / primary moments. */
+  .btn-lg { padding: 0.95rem 1.9rem; font-size: 0.95rem; }
+
+  .btn-mark {
+    color: var(--color-paper);
+    background-image: linear-gradient(to top, var(--color-mark) 50%, var(--color-ink) 50%);
+  }
+  .btn-mark:hover { background-position: 0 100%; }
+
+  .btn-line {
+    color: var(--color-ink); border: 1px solid var(--color-line);
+    background-image: linear-gradient(to top, var(--color-ink) 50%, transparent 50%);
+  }
+  .btn-line:hover { color: var(--color-paper); border-color: var(--color-ink); background-position: 0 100%; }
+
+  .btn:disabled { opacity: .45; cursor: default; background-position: 0 0 !important; }
 
   .panel { border: 1px solid var(--color-line); background: var(--color-paper-2); }
 
