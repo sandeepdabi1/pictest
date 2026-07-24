@@ -14,6 +14,7 @@ import {
   Sparkles,
 } from "lucide-react";
 import KeeperMark from "@/components/KeeperMark";
+import ScrollFX from "@/components/ScrollFX";
 
 const EASE = [0.22, 1, 0.36, 1] as const;
 
@@ -163,11 +164,12 @@ export default function Landing() {
     // reducedMotion="user" honours prefers-reduced-motion across every motion
     // component below — transforms are dropped, opacity fades are kept.
     <MotionConfig reducedMotion="user">
+    <ScrollFX />
     <div className="space-y-28 pb-16 sm:space-y-40">
       {/* ---- HERO ------------------------------------------------------- */}
       <section className="relative overflow-hidden pt-4">
-        <div className="glow -left-40 -top-40 h-[34rem] w-[34rem] opacity-60" />
-        <div className="glow -right-24 top-52 h-96 w-96 opacity-35" />
+        <div data-parallax className="glow -left-40 -top-40 h-[34rem] w-[34rem] opacity-60" />
+        <div data-parallax className="glow -right-24 top-52 h-96 w-96 opacity-35" />
 
         <div className="relative grid items-center gap-14 py-6 lg:grid-cols-[1.05fr_0.95fr] lg:py-10">
           <motion.div variants={stagger} initial="hidden" animate="show">
@@ -220,27 +222,24 @@ export default function Landing() {
         </div>
       </section>
 
-      {/* ---- SIGNATURE STATEMENT --------------------------------------- */}
-      <section>
-        <motion.div
-          initial={{ opacity: 0, y: 16 }}
-          whileInView={{ opacity: 1, y: 0 }}
-          viewport={{ once: true, margin: "-80px" }}
-          transition={{ duration: 0.45, ease: EASE }}
-          className="mx-auto max-w-3xl text-center"
-        >
-          <span className="eyebrow text-mark">The idea</span>
-          <p className="mt-5 font-display text-[clamp(1.9rem,4.4vw,3.2rem)] font-semibold leading-[1.05] tracking-tight">
+      {/* ---- SIGNATURE STATEMENT (GSAP-pinned on desktop) --------------- */}
+      <section data-pin-section>
+        <div className="mx-auto max-w-3xl text-center">
+          <span data-pin-item className="eyebrow block text-mark">The idea</span>
+          <p
+            data-pin-item
+            className="mt-5 font-display text-[clamp(1.9rem,4.4vw,3.2rem)] font-semibold leading-[1.05] tracking-tight"
+          >
             Ten thousand frames. One face.{" "}
             <span className="text-mark">Seconds to find it.</span>
           </p>
-          <p className="mx-auto mt-6 max-w-xl leading-relaxed text-muted">
+          <p data-pin-item className="mx-auto mt-6 max-w-xl leading-relaxed text-muted">
             On upload, every face in the album is indexed. A guest&apos;s selfie
             becomes the query — the sheet marks their keepers by face, not by
             endless scrolling. Private galleries stay closed until a face that
             belongs opens them.
           </p>
-        </motion.div>
+        </div>
       </section>
 
       {/* ---- HOW IT WORKS ---------------------------------------------- */}
