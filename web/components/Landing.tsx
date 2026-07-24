@@ -26,18 +26,57 @@ const stagger: Variants = {
   show: { transition: { staggerChildren: 0.09, delayChildren: 0.05 } },
 };
 
-/* Warm photographic tones for the concept thumbnails — glow like real photos on
-   the dark canvas, no stock imagery. */
-const TONES = [
-  "linear-gradient(150deg,#e8d9bd,#b9945f)",
-  "linear-gradient(150deg,#d9c3a2,#9c7a50)",
-  "linear-gradient(150deg,#cbb9a0,#7f6a54)",
-  "linear-gradient(150deg,#e2cba6,#a8834f)",
-  "linear-gradient(150deg,#c8c2b4,#847c6c)",
-  "linear-gradient(150deg,#ddc4a0,#a37f52)",
-  "linear-gradient(150deg,#c4b7a3,#6f6252)",
-  "linear-gradient(150deg,#e6d2ac,#b28f5c)",
+/* Concept thumbnails rendered as defocused golden-hour bokeh rather than flat
+   blocks — reads as real photography without using anyone's private photos.
+   Set `img` on a thumb to swap in a real picture once marketing-cleared ones
+   exist; everything else stays identical. */
+type Thumb = {
+  base: string;
+  /** bokeh light spots: [left, top, size, color] */
+  spots: [string, string, string, string][];
+  img?: string;
+};
+
+const THUMBS: Thumb[] = [
+  { base: "linear-gradient(160deg,#8a6a3c,#33260f)", spots: [["16%", "20%", "46%", "#ffd79a"], ["64%", "60%", "30%", "#f5a524"]] },
+  { base: "linear-gradient(160deg,#7d5f36,#2b2011)", spots: [["58%", "16%", "50%", "#ffe6c0"], ["10%", "64%", "32%", "#c98b3f"]] },
+  { base: "linear-gradient(160deg,#6b6152,#221d15)", spots: [["28%", "42%", "46%", "#e8d9bd"], ["72%", "10%", "24%", "#f0b866"]] },
+  { base: "linear-gradient(160deg,#96703f,#2f2312)", spots: [["44%", "30%", "54%", "#ffdca6"], ["14%", "72%", "26%", "#e0a04e"]] },
+  { base: "linear-gradient(160deg,#5f6157,#1e1f19)", spots: [["36%", "26%", "40%", "#dfe3d6"], ["74%", "66%", "28%", "#b9c0a8"]] },
+  { base: "linear-gradient(160deg,#8d6b3a,#2a1f0f)", spots: [["22%", "56%", "48%", "#ffd9a0"], ["68%", "22%", "30%", "#f7c078"]] },
+  { base: "linear-gradient(160deg,#6d5f4c,#211c14)", spots: [["50%", "48%", "44%", "#e3d2b4"], ["18%", "16%", "26%", "#cfa367"]] },
+  { base: "linear-gradient(160deg,#a07a45,#332612)", spots: [["40%", "34%", "52%", "#ffe4b8"], ["78%", "70%", "24%", "#eab063"]] },
 ];
+
+/** One thumbnail: real photo if provided, else layered defocused bokeh. */
+function ThumbFill({ thumb }: { thumb: Thumb }) {
+  if (thumb.img) {
+    // eslint-disable-next-line @next/next/no-img-element
+    return <img src={thumb.img} alt="" className="absolute inset-0 h-full w-full object-cover" />;
+  }
+  return (
+    <>
+      <span className="absolute inset-0" style={{ backgroundImage: thumb.base }} />
+      {thumb.spots.map(([left, top, size, color], i) => (
+        <span
+          key={i}
+          className="absolute rounded-full"
+          style={{
+            left, top, width: size, height: size,
+            background: color,
+            opacity: i === 0 ? 0.5 : 0.35,
+            filter: "blur(7px)",
+          }}
+        />
+      ))}
+      {/* soft vignette so each tile reads as a photograph, not a swatch */}
+      <span
+        className="absolute inset-0"
+        style={{ background: "radial-gradient(circle at 50% 40%, transparent 35%, rgba(0,0,0,0.45) 100%)" }}
+      />
+    </>
+  );
+}
 
 /* Concept "product-in-action": a Find-my-photos results panel, glowing on dark,
    floating gently. Shows the selfie query, matched frames struck with the amber
@@ -72,18 +111,20 @@ function HeroPanel() {
         <div className="space-y-3 p-4">
           <div className="flex items-center gap-3">
             <span className="frame h-10 w-10 shrink-0 ring-1 ring-mark/40">
-              <span
-                className="absolute inset-0"
-                style={{ backgroundImage: "radial-gradient(120% 120% at 40% 30%,#e8d3ad,#8a6a3c)" }}
+              <ThumbFill
+                thumb={{
+                  base: "linear-gradient(160deg,#9a7647,#2e2313)",
+                  spots: [["30%", "24%", "52%", "#ffe2ae"]],
+                }}
               />
             </span>
             <span className="eyebrow">selfie · matched by face, in seconds</span>
           </div>
 
           <div className="grid grid-cols-4 gap-2">
-            {TONES.map((tone, i) => (
+            {THUMBS.map((thumb, i) => (
               <figure key={i} className="frame">
-                <span className="absolute inset-0" style={{ backgroundImage: tone }} />
+                <ThumbFill thumb={thumb} />
                 {matches[i] && <KeeperMark label={matches[i]} />}
               </figure>
             ))}
