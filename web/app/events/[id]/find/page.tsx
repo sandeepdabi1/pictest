@@ -3,6 +3,7 @@
 import { use, useEffect, useRef, useState } from "react";
 import KeeperMark from "@/components/KeeperMark";
 import { fileUrl, isVideoFile } from "@/lib/media";
+import { Camera, Image as ImageIcon, Aperture, Download } from "lucide-react";
 
 interface Match {
   photo_id: string;
@@ -165,7 +166,9 @@ export default function FindPage({ params }: { params: Promise<{ id: string }> }
             disabled={busy}
             className="panel flex flex-1 cursor-pointer items-center gap-4 p-6 text-left transition hover:border-ink disabled:opacity-60"
           >
-            <span className="grid h-12 w-12 place-items-center border border-line text-2xl">📷</span>
+            <span className="grid h-12 w-12 shrink-0 place-items-center rounded-lg border border-line bg-mark/10 text-mark">
+              <Camera className="h-5 w-5" />
+            </span>
             <span>
               <span className="block font-display text-lg">
                 {busy ? "Matching your face…" : "Use camera"}
@@ -181,7 +184,9 @@ export default function FindPage({ params }: { params: Promise<{ id: string }> }
               className="hidden"
               onChange={(e) => search(e.target.files?.[0] ?? null)}
             />
-            <span className="grid h-12 w-12 place-items-center border border-line text-2xl">🖼️</span>
+            <span className="grid h-12 w-12 shrink-0 place-items-center rounded-lg border border-line bg-mark/10 text-mark">
+              <ImageIcon className="h-5 w-5" />
+            </span>
             <span>
               <span className="block font-display text-lg">Choose a photo</span>
               <span className="eyebrow">jpeg / png · stays on this event only</span>
@@ -200,7 +205,8 @@ export default function FindPage({ params }: { params: Promise<{ id: string }> }
           />
           <div className="flex justify-center gap-2">
             <button onClick={capture} disabled={busy} className="btn btn-mark">
-              📸 Capture &amp; match
+              <Aperture className="h-4 w-4" />
+              Capture &amp; match
             </button>
             <button onClick={closeCamera} className="btn btn-line">
               Cancel
@@ -233,7 +239,8 @@ export default function FindPage({ params }: { params: Promise<{ id: string }> }
                     value={matches.map((m) => m.photo_id).join(",")}
                   />
                   <button className="btn btn-mark">
-                    ↓ Download all ({matches.length})
+                    <Download className="h-4 w-4" />
+                    Download all ({matches.length})
                   </button>
                 </form>
               )}

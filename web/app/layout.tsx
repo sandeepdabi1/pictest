@@ -69,6 +69,12 @@ export default function RootLayout({
   return (
     <html lang="en" className={`${display.variable} ${body.variable} ${mono.variable}`}>
       <body className="flex min-h-screen flex-col">
+        {/* Motion components server-render with opacity:0 and only animate in
+            once JS hydrates. Without this, a crawler or a visitor with JS off
+            would see blank sections — so force them visible when JS is absent. */}
+        <noscript>
+          <style>{`[style*="opacity:0"],[style*="opacity: 0"]{opacity:1!important;transform:none!important}`}</style>
+        </noscript>
         <header className="sticky top-0 z-30 border-b border-line bg-paper/70 backdrop-blur-xl">
           <div className="mx-auto flex max-w-6xl items-center justify-between px-6 py-4">
             <a href="/" className="group flex items-center gap-2.5">

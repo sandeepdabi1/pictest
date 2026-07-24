@@ -1,6 +1,6 @@
 "use client";
 
-import { motion, type Variants } from "framer-motion";
+import { motion, MotionConfig, type Variants } from "framer-motion";
 import {
   ScanFace,
   QrCode,
@@ -119,6 +119,9 @@ const FEATURES = [
 
 export default function Landing() {
   return (
+    // reducedMotion="user" honours prefers-reduced-motion across every motion
+    // component below — transforms are dropped, opacity fades are kept.
+    <MotionConfig reducedMotion="user">
     <div className="space-y-28 pb-16 sm:space-y-40">
       {/* ---- HERO ------------------------------------------------------- */}
       <section className="relative overflow-hidden pt-4">
@@ -179,10 +182,10 @@ export default function Landing() {
       {/* ---- SIGNATURE STATEMENT --------------------------------------- */}
       <section>
         <motion.div
-          initial={{ opacity: 0, y: 24 }}
+          initial={{ opacity: 0, y: 16 }}
           whileInView={{ opacity: 1, y: 0 }}
           viewport={{ once: true, margin: "-80px" }}
-          transition={{ duration: 0.8, ease: EASE }}
+          transition={{ duration: 0.45, ease: EASE }}
           className="mx-auto max-w-3xl text-center"
         >
           <span className="eyebrow text-mark">The idea</span>
@@ -202,10 +205,10 @@ export default function Landing() {
       {/* ---- HOW IT WORKS ---------------------------------------------- */}
       <section id="how" className="scroll-mt-24">
         <motion.div
-          initial={{ opacity: 0, y: 20 }}
+          initial={{ opacity: 0, y: 16 }}
           whileInView={{ opacity: 1, y: 0 }}
           viewport={{ once: true, margin: "-80px" }}
-          transition={{ duration: 0.7, ease: EASE }}
+          transition={{ duration: 0.45, ease: EASE }}
           className="mb-12 flex flex-wrap items-end justify-between gap-4"
         >
           <h2 className="font-display text-[clamp(1.8rem,4vw,3rem)] font-semibold tracking-tight">
@@ -217,10 +220,10 @@ export default function Landing() {
           {STEPS.map(([no, title, body], i) => (
             <motion.div
               key={no}
-              initial={{ opacity: 0, y: 26 }}
+              initial={{ opacity: 0, y: 16 }}
               whileInView={{ opacity: 1, y: 0 }}
               viewport={{ once: true, margin: "-60px" }}
-              transition={{ duration: 0.6, ease: EASE, delay: i * 0.1 }}
+              transition={{ duration: 0.45, ease: EASE, delay: i * 0.1 }}
               whileHover={{ y: -4 }}
               className="panel flex h-full flex-col gap-3 p-7"
             >
@@ -235,10 +238,10 @@ export default function Landing() {
       {/* ---- FEATURE GRID ---------------------------------------------- */}
       <section>
         <motion.div
-          initial={{ opacity: 0, y: 20 }}
+          initial={{ opacity: 0, y: 16 }}
           whileInView={{ opacity: 1, y: 0 }}
           viewport={{ once: true, margin: "-80px" }}
-          transition={{ duration: 0.7, ease: EASE }}
+          transition={{ duration: 0.45, ease: EASE }}
           className="mb-12"
         >
           <span className="eyebrow text-mark">Everything the delivery needs</span>
@@ -250,10 +253,10 @@ export default function Landing() {
           {FEATURES.map(([Icon, title, body], i) => (
             <motion.div
               key={title as string}
-              initial={{ opacity: 0, y: 24 }}
+              initial={{ opacity: 0, y: 16 }}
               whileInView={{ opacity: 1, y: 0 }}
               viewport={{ once: true, margin: "-50px" }}
-              transition={{ duration: 0.5, ease: EASE, delay: (i % 4) * 0.08 }}
+              transition={{ duration: 0.45, ease: EASE, delay: (i % 4) * 0.08 }}
               whileHover={{ y: -4 }}
               className="panel group flex h-full flex-col gap-3 p-6"
             >
@@ -270,10 +273,10 @@ export default function Landing() {
       {/* ---- CTA BAND -------------------------------------------------- */}
       <section>
         <motion.div
-          initial={{ opacity: 0, y: 24 }}
+          initial={{ opacity: 0, y: 16 }}
           whileInView={{ opacity: 1, y: 0 }}
           viewport={{ once: true, margin: "-80px" }}
-          transition={{ duration: 0.8, ease: EASE }}
+          transition={{ duration: 0.45, ease: EASE }}
           className="glow-wrap relative overflow-hidden rounded-3xl border border-line bg-paper-2 px-8 py-20 text-center sm:px-16 sm:py-28"
         >
           <div className="glow left-1/2 top-0 h-80 w-[36rem] -translate-x-1/2 opacity-40" />
@@ -312,5 +315,6 @@ export default function Landing() {
         </div>
       </footer>
     </div>
+    </MotionConfig>
   );
 }
