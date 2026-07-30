@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { motion } from "framer-motion";
 import { Images, Plus, ArrowRight, FolderPlus } from "lucide-react";
 import { useAuth } from "@/lib/useAuth";
+import { fileUrl } from "@/lib/media";
 import Landing from "@/components/Landing";
 
 interface EventRow {
@@ -13,6 +14,7 @@ interface EventRow {
   allow_downloads: boolean;
   photo_count: number;
   created_at: string;
+  cover_key: string | null;
 }
 
 export default function Home() {
@@ -114,28 +116,45 @@ export default function Home() {
           >
             <a
               href={`/events/${ev.id}`}
-              className="panel group flex h-full flex-col justify-between gap-8 p-6 transition-colors hover:border-mark/40"
+              className="panel group flex h-full flex-col overflow-hidden p-0 transition-colors hover:border-mark/40"
             >
-              <div className="flex items-start justify-between gap-3">
-                <span className="flex h-9 w-9 items-center justify-center rounded-lg border border-line bg-mark/10 text-mark transition-colors group-hover:bg-mark group-hover:text-[#0c0c0f]">
-                  <Images className="h-4 w-4" />
-                </span>
-                <span className="data text-xs text-muted">
+              {/* cover: the event's newest watermarked photo, or an amber
+                  placeholder tile when it has no photos yet */}
+              <div className="relative aspect-[16/10] overflow-hidden bg-paper-2">
+                {ev.cover_key ? (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img
+                    src={fileUrl(ev.cover_key)}
+                    alt=""
+                    loading="lazy"
+                    className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-[1.04]"
+                  />
+                ) : (
+                  <div className="flex h-full w-full items-center justify-center bg-mark/[0.06]">
+                    <Images className="h-7 w-7 text-mark/70" />
+                  </div>
+                )}
+                {/* legibility scrim + frame-count badge */}
+                <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/50 to-transparent" />
+                <span className="data absolute right-3 top-3 rounded-md bg-black/55 px-2 py-1 text-[11px] text-white backdrop-blur">
                   {ev.photo_count} {ev.photo_count === 1 ? "frame" : "frames"}
                 </span>
               </div>
-              <div>
-                <h3 className="font-display text-xl font-semibold leading-tight tracking-tight transition-colors group-hover:text-mark">
-                  {ev.name}
-                </h3>
-                <p className="eyebrow mt-2">
-                  {ev.privacy_type.replace("_", " ")} · downloads {ev.allow_downloads ? "on" : "off"}
-                </p>
+
+              <div className="flex flex-1 flex-col justify-between gap-4 p-5">
+                <div>
+                  <h3 className="font-display text-lg font-semibold leading-tight tracking-tight transition-colors group-hover:text-mark">
+                    {ev.name}
+                  </h3>
+                  <p className="eyebrow mt-2">
+                    {ev.privacy_type.replace("_", " ")} · downloads {ev.allow_downloads ? "on" : "off"}
+                  </p>
+                </div>
+                <span className="flex items-center gap-1.5 text-sm text-muted transition-colors group-hover:text-ink">
+                  Open event
+                  <ArrowRight className="h-3.5 w-3.5 transition-transform group-hover:translate-x-1" />
+                </span>
               </div>
-              <span className="flex items-center gap-1.5 text-sm text-muted transition-colors group-hover:text-ink">
-                Open event
-                <ArrowRight className="h-3.5 w-3.5 transition-transform group-hover:translate-x-1" />
-              </span>
             </a>
           </motion.li>
         ))}

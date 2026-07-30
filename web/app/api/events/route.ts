@@ -12,7 +12,15 @@ export async function GET() {
   }
   const events = await query(
     `SELECT e.id, e.name, e.privacy_type, e.allow_downloads, e.share_slug, e.created_at,
-            COUNT(p.id)::int AS photo_count
+            COUNT(p.id)::int AS photo_count,
+            -- Newest watermarked web copy = the card cover thumbnail. Only
+            -- 'web/' keys are used (safe on the CDN; originals stay gated).
+            (SELECT p2.web_key
+               FROM photos p2
+              WHERE p2.event_id = e.id
+                AND p2.web_key LIKE 'web/%'
+              ORDER BY p2.uploaded_at DESC
+              LIMIT 1) AS cover_key
        FROM events e
        LEFT JOIN photos p ON p.event_id = e.id
       WHERE e.photographer_id = $1
