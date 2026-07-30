@@ -1,8 +1,19 @@
 "use client";
 
 import { use, useCallback, useEffect, useRef, useState } from "react";
+import {
+  ArrowLeft,
+  Share2,
+  ScanFace,
+  FileDown,
+  Upload,
+  FolderUp,
+  Info,
+  Play,
+} from "lucide-react";
 import ShareModal from "@/components/ShareModal";
 import UnlockDownloads from "@/components/UnlockDownloads";
+import Lightbox from "@/components/Lightbox";
 import { compressImage } from "@/lib/compress";
 import { fileUrl, isVideoFile } from "@/lib/media";
 
@@ -49,6 +60,7 @@ export default function EventPage({ params }: { params: Promise<{ id: string }> 
   const [activeFolder, setActiveFolder] = useState<string>("all");
   const [organizing, setOrganizing] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [lightboxIdx, setLightboxIdx] = useState<number | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const dirRef = useRef<HTMLInputElement>(null);
 
@@ -373,30 +385,65 @@ export default function EventPage({ params }: { params: Promise<{ id: string }> 
         : p.folder_id === activeFolder,
   );
   const unsortedCount = photos.filter((p) => p.folder_id === null).length;
+  // Only "ready" items are previewable; the lightbox navigates within this set.
+  const readyItems = visible.filter((p) => p.status === "ready");
+
+  // Folder filter chips — lighter than full buttons.
+  const tabCls = (active: boolean) =>
+    `rounded-full px-3.5 py-1.5 text-sm font-medium transition ${
+      active
+        ? "bg-mark text-[#0c0c0f]"
+        : "border border-line text-muted hover:border-ink/40 hover:text-ink"
+    }`;
 
   return (
     <div className="space-y-10">
-      <div className="flex flex-wrap items-end justify-between gap-4">
-        <div className="space-y-2">
-          <a href="/" className="eyebrow transition hover:text-ink">
-            ← all events
+      <div className="flex flex-wrap items-end justify-between gap-5">
+        <div className="space-y-3">
+          <a
+            href="/"
+            className="eyebrow inline-flex items-center gap-1.5 transition hover:text-ink"
+          >
+            <ArrowLeft className="h-3.5 w-3.5" />
+            All events
           </a>
-          <h1 className="font-display text-4xl tracking-tight">{event.name}</h1>
-          <p className="data text-sm text-muted">
-            {photos.length} {photos.length === 1 ? "frame" : "frames"} · {indexed} indexed ·
-            {pendingCount > 0 && <> <span className="text-mark">{pendingCount} processing…</span> · </>}
-            {failedCount > 0 && <> <span className="text-mark">{failedCount} failed</span> · </>}
-            downloads {event.allow_downloads ? "on" : "off"}
-          </p>
+          <h1 className="font-display text-[clamp(1.9rem,4.5vw,3rem)] font-semibold tracking-tight">
+            {event.name}
+          </h1>
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="data rounded-md border border-line px-2 py-1 text-xs text-muted">
+              {photos.length} {photos.length === 1 ? "frame" : "frames"}
+            </span>
+            <span className="data rounded-md border border-line px-2 py-1 text-xs text-muted">
+              {indexed} indexed
+            </span>
+            {pendingCount > 0 && (
+              <span className="data inline-flex items-center gap-1.5 rounded-md border border-mark/30 bg-mark/10 px-2 py-1 text-xs text-mark">
+                <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-mark" />
+                {pendingCount} processing
+              </span>
+            )}
+            {failedCount > 0 && (
+              <span className="data rounded-md border border-mark/30 bg-mark/10 px-2 py-1 text-xs text-mark">
+                {failedCount} failed
+              </span>
+            )}
+            <span className="data rounded-md border border-line px-2 py-1 text-xs text-muted">
+              downloads {event.allow_downloads ? "on" : "off"}
+            </span>
+          </div>
         </div>
         <div className="flex flex-wrap gap-2">
           <button onClick={() => setShowShare(true)} className="btn btn-mark">
+            <Share2 className="h-4 w-4" />
             Share / QR
           </button>
           <a href={`/events/${id}/find`} className="btn btn-line">
+            <ScanFace className="h-4 w-4" />
             Find my photos
           </a>
           <a href={`/api/selections?event_id=${id}&format=txt`} className="btn btn-line">
+            <FileDown className="h-4 w-4" />
             Export keepers
           </a>
           {!event.allow_downloads && (
@@ -454,9 +501,11 @@ export default function EventPage({ params }: { params: Promise<{ id: string }> 
           onChange={(e) => upload(e.target.files)}
         />
         <button onClick={() => fileRef.current?.click()} disabled={uploading} className="btn btn-mark">
+          <Upload className="h-4 w-4" />
           Upload photos
         </button>
         <button onClick={() => dirRef.current?.click()} disabled={uploading} className="btn btn-line">
+          <FolderUp className="h-4 w-4" />
           Upload a folder
         </button>
         <label className="flex cursor-pointer items-center gap-2 text-sm text-muted">
@@ -469,13 +518,14 @@ export default function EventPage({ params }: { params: Promise<{ id: string }> 
           />
           Original quality (bigger files, slower)
         </label>
-        {progress && <span className="data text-sm text-muted">{progress}</span>}
+        <span className="ml-auto inline-flex items-center gap-1.5 text-xs text-muted">
+          <Info className="h-3.5 w-3.5" />
+          100+ photos? Use “Upload a folder” from a computer.
+        </span>
+        {progress && (
+          <span className="data w-full border-t border-line pt-3 text-sm text-mark">{progress}</span>
+        )}
       </div>
-
-      <p className="text-xs text-muted">
-        Uploading 100+ photos? For the smoothest experience, use{" "}
-        <strong>&quot;Upload a folder&quot;</strong> from a computer.
-      </p>
 
       {bigBatchTip !== null && (
         <div className="panel flex flex-wrap items-center justify-between gap-3 p-4">
@@ -496,24 +546,18 @@ export default function EventPage({ params }: { params: Promise<{ id: string }> 
       {/* Folder tabs + organize mode */}
       <div className="space-y-3">
         <div className="flex flex-wrap items-center gap-2">
-          <button
-            onClick={() => setActiveFolder("all")}
-            className={`btn ${activeFolder === "all" ? "btn-mark" : "btn-line"}`}
-          >
+          <button onClick={() => setActiveFolder("all")} className={tabCls(activeFolder === "all")}>
             All · {photos.length}
           </button>
           <button
             onClick={() => setActiveFolder("unsorted")}
-            className={`btn ${activeFolder === "unsorted" ? "btn-mark" : "btn-line"}`}
+            className={tabCls(activeFolder === "unsorted")}
           >
             Unsorted · {unsortedCount}
           </button>
           {folders.map((f) => (
             <span key={f.id} className="inline-flex items-center">
-              <button
-                onClick={() => setActiveFolder(f.id)}
-                className={`btn ${activeFolder === f.id ? "btn-mark" : "btn-line"}`}
-              >
+              <button onClick={() => setActiveFolder(f.id)} className={tabCls(activeFolder === f.id)}>
                 {f.name} · {f.photo_count}
               </button>
               {organizing && (
@@ -599,19 +643,25 @@ export default function EventPage({ params }: { params: Promise<{ id: string }> 
           return (
             <figure
               key={p.id}
-              className={`frame ${organizing ? "cursor-pointer" : ""} ${
+              className={`frame ${organizing || ready ? "cursor-pointer" : ""} ${
                 isSelected ? "ring-2 ring-mark ring-offset-1" : ""
               }`}
-              onClick={organizing ? () => toggleSelect(p.id) : undefined}
+              onClick={
+                organizing
+                  ? () => toggleSelect(p.id)
+                  : ready
+                    ? () => setLightboxIdx(readyItems.findIndex((x) => x.id === p.id))
+                    : undefined
+              }
             >
               {ready ? (
                 isVideoFile(p.storage_key) ? (
-                  // Streams from storage via /api/file's presigned redirect;
-                  // preload="metadata" shows the first frame without pulling the file.
+                  // Muted first-frame preview; the tap opens the lightbox (which
+                  // plays with sound) rather than being swallowed by a play button.
                   <video
                     src={`/api/file/${p.storage_key}`}
-                    controls
                     playsInline
+                    muted
                     preload="metadata"
                     className="aspect-square w-full object-cover"
                   />
@@ -628,6 +678,13 @@ export default function EventPage({ params }: { params: Promise<{ id: string }> 
                 >
                   {p.status === "failed" ? "failed" : "processing…"}
                 </div>
+              )}
+              {ready && isVideoFile(p.storage_key) && (
+                <span className="pointer-events-none absolute inset-0 z-[2] flex items-center justify-center">
+                  <span className="grid h-10 w-10 place-items-center rounded-full bg-black/50 text-white backdrop-blur-sm">
+                    <Play className="h-4 w-4 translate-x-[1px]" fill="currentColor" />
+                  </span>
+                </span>
               )}
               {organizing && (
                 <span
@@ -662,6 +719,16 @@ export default function EventPage({ params }: { params: Promise<{ id: string }> 
           </p>
         )}
       </div>
+
+      {lightboxIdx !== null && readyItems[lightboxIdx] && (
+        <Lightbox
+          items={readyItems}
+          index={lightboxIdx}
+          onIndex={setLightboxIdx}
+          onClose={() => setLightboxIdx(null)}
+          allowDownloads
+        />
+      )}
     </div>
   );
 }
