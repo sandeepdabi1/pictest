@@ -14,6 +14,9 @@ CREATE TABLE IF NOT EXISTS users (
     password_hash     TEXT,                            -- NULL for guests (no password)
     login_type        VARCHAR(20)  NOT NULL DEFAULT 'email',
     is_email_verified BOOLEAN      NOT NULL DEFAULT false,
+    -- Preferred photo order across all of this photographer's own events.
+    -- NULL = follow each event's own setting. (migration 009)
+    sort_strategy     TEXT,
     created_at        TIMESTAMPTZ  NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS idx_users_email ON users(email);
@@ -33,8 +36,28 @@ CREATE TABLE IF NOT EXISTS events (
     -- QR codes. Rotating it (see db/migrations/002) revokes old links. ~64 bits.
     share_slug      TEXT NOT NULL UNIQUE
                     DEFAULT replace(translate(encode(gen_random_bytes(8), 'base64'), '+/', '-_'), '=', ''),
+    -- Presentation + access gates (see db/migrations/009_gallery_settings.sql
+    -- for the rationale on each, and web/lib/gallery.ts for the valid values).
+    sort_strategy       TEXT    NOT NULL DEFAULT 'UPLOADED_AT_DESC',
+    theme               TEXT    NOT NULL DEFAULT 'contact',
+    is_archived         BOOLEAN NOT NULL DEFAULT false,
+    see_previous_photos BOOLEAN NOT NULL DEFAULT true,
+    -- scrypt hashes (same format as users.password_hash); NULL = gate disabled.
+    gallery_password_hash TEXT,
+    download_pin_hash     TEXT,
+    -- Second, independently revocable share link that skips the password gate.
+    anonymous_slug      TEXT,
+    -- Explicit cover + normalised 0..1 crop anchor (0.5/0.5 = centre).
+    cover_photo_id      UUID,
+    cover_focal_x       REAL    NOT NULL DEFAULT 0.5,
+    cover_focal_y       REAL    NOT NULL DEFAULT 0.5,
     created_at      TIMESTAMPTZ  NOT NULL DEFAULT now()
 );
+-- Partial: most events have no anonymous link, and NULLs must not collide.
+CREATE UNIQUE INDEX IF NOT EXISTS uq_events_anonymous_slug
+    ON events(anonymous_slug) WHERE anonymous_slug IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_events_photographer_archived
+    ON events(photographer_id, is_archived, created_at DESC);
 
 -- Folders / albums ----------------------------------------------------------
 -- Named buckets inside an event ("Ceremony", "Highlights"). A photo lives in at
@@ -70,10 +93,31 @@ CREATE TABLE IF NOT EXISTS photos (
     status             TEXT NOT NULL DEFAULT 'ready',
     attempts           INT  NOT NULL DEFAULT 0,
     error              TEXT,
+    -- EXIF DateTimeOriginal, when the file carried one (migration 009). NULL for
+    -- screenshots, forwards and most video; every read path COALESCEs to
+    -- uploaded_at, which also keeps the sort key NOT NULL for keyset paging.
+    captured_at        TIMESTAMPTZ,
     uploaded_at        TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS idx_photos_event ON photos(event_id);
 CREATE INDEX IF NOT EXISTS idx_photos_status ON photos(event_id, status, uploaded_at);
+
+-- Deferred to here because events is declared before photos exists.
+ALTER TABLE events
+  DROP CONSTRAINT IF EXISTS events_cover_photo_id_fkey;
+ALTER TABLE events
+  ADD CONSTRAINT events_cover_photo_id_fkey
+  FOREIGN KEY (cover_photo_id) REFERENCES photos(id) ON DELETE SET NULL;
+
+-- Keyset-pagination indexes: one per sort key, each ending in id so the
+-- (sort_key, id) row comparison in web/lib/gallery.ts is a plain index scan.
+-- Both directions come off the same btree.
+CREATE INDEX IF NOT EXISTS idx_photos_event_uploaded
+    ON photos(event_id, uploaded_at DESC, id DESC);
+CREATE INDEX IF NOT EXISTS idx_photos_event_captured
+    ON photos(event_id, (COALESCE(captured_at, uploaded_at)) DESC, id DESC);
+CREATE INDEX IF NOT EXISTS idx_photos_event_name
+    ON photos(event_id, original_filename ASC, id ASC);
 
 -- Faces (vector store) ------------------------------------------------------
 -- One row per detected face. 512-d embedding from InsightFace buffalo_l.

@@ -201,3 +201,125 @@
 @media (prefers-reduced-motion: reduce) {
   .keeper-stroke { animation: none; stroke-dashoffset: 0; }
 }
+
+/* ============================================================
+   Gallery themes
+   Four presets (see web/lib/gallery.ts) driven off one
+   data-theme attribute on the gallery wrapper. Everything is
+   scoped inside .gallery so a light-tone gallery can sit in the
+   dark chrome without leaking its palette to the rest of the page.
+   ============================================================ */
+
+.gallery { --gutter: 0.375rem; --cols: 4; }
+
+/* Gutter — "cinema" runs edge to edge with no seams at all. */
+.gallery[data-gutter="none"]  { --gutter: 0; }
+.gallery[data-gutter="tight"] { --gutter: 0.375rem; }
+.gallery[data-gutter="airy"]  { --gutter: 1.15rem; }
+
+/* Column count. Phones always get two — a five-up contact sheet on a 390px
+   screen is 70px per frame, which is a swatch, not a photograph. */
+.gallery[data-cols="3"] { --cols: 2; }
+.gallery[data-cols="4"] { --cols: 2; }
+.gallery[data-cols="5"] { --cols: 3; }
+@media (min-width: 640px) {
+  .gallery[data-cols="3"] { --cols: 3; }
+  .gallery[data-cols="4"] { --cols: 3; }
+  .gallery[data-cols="5"] { --cols: 4; }
+}
+@media (min-width: 1024px) {
+  .gallery[data-cols="3"] { --cols: 3; }
+  .gallery[data-cols="4"] { --cols: 4; }
+  .gallery[data-cols="5"] { --cols: 5; }
+}
+
+/* Light tone: re-point the palette tokens on the wrapper itself, so every
+   descendant that reads var(--color-*) flips with it and nothing else does. */
+.gallery[data-tone="light"] {
+  --color-paper:   #faf9f7;
+  --color-paper-2: #ffffff;
+  --color-ink:     #16161a;
+  --color-muted:   #6b665e;
+  --color-line:    #16161a1f;
+  background: var(--color-paper);
+  color: var(--color-ink);
+  padding: clamp(1rem, 3vw, 2.25rem);
+  border-radius: 0.85rem;
+}
+
+/* --- layouts -------------------------------------------------------------- */
+
+.gallery-grid {
+  display: grid;
+  grid-template-columns: repeat(var(--cols), minmax(0, 1fr));
+  gap: var(--gutter);
+}
+
+/* CSS columns rather than grid: masonry needs items to flow into the shortest
+   column, which grid still can't do portably. break-inside guards the tiles. */
+.gallery-masonry {
+  column-count: var(--cols);
+  column-gap: var(--gutter);
+}
+.gallery-masonry > * {
+  break-inside: avoid;
+  margin-bottom: var(--gutter);
+}
+
+/* --- tiles ---------------------------------------------------------------- */
+
+.tile {
+  position: relative;
+  overflow: hidden;
+  display: block;
+  background: var(--color-paper-2);
+  /* Reserve the box before the bytes arrive. The inline style sets
+     aspect-ratio from the stored width/height, so nothing reflows on load. */
+  aspect-ratio: var(--tile-ratio, 1);
+}
+
+/* Native windowing: off-screen tiles skip layout and paint entirely, which is
+   what keeps a 5,000-frame contact sheet scrolling. contain-intrinsic-size
+   (set inline per tile) stands in for the real height while skipped, so the
+   scrollbar stays honest.
+
+   Grid only, deliberately. CSS multi-column has to measure every item to
+   balance the columns, so skipping them there buys little and fights
+   break-inside: avoid — the columns re-balance as tiles come back, which reads
+   as the gallery twitching under your thumb. Masonry leans on lazy image
+   loading instead. */
+.gallery-grid .tile { content-visibility: auto; }
+.gallery[data-framed="true"] .tile {
+  border: 1px solid var(--color-line);
+  border-radius: 0.5rem;
+}
+.gallery-grid .tile { aspect-ratio: 1; }
+
+/* The tile's aspect-ratio already equals the photo's own ratio in masonry, so
+   object-fit: cover crops nothing there; in the square grid it centre-crops,
+   which is what a contact sheet wants. */
+.tile img,
+.tile video {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.tile-placeholder {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+  min-height: 6rem;
+  background: color-mix(in srgb, var(--color-ink) 4%, transparent);
+  font-family: var(--font-mono);
+  font-size: 0.625rem;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--color-muted);
+}
+
+/* Cover crops honour the stored focal point via object-position (set inline). */
+.cover-img { width: 100%; height: 100%; object-fit: cover; display: block; }

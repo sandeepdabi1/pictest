@@ -1,8 +1,16 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { motion } from "framer-motion";
-import { Images, Plus, ArrowRight, FolderPlus } from "lucide-react";
+import {
+  Images,
+  Plus,
+  ArrowRight,
+  FolderPlus,
+  Archive,
+  ArchiveRestore,
+  Undo2,
+} from "lucide-react";
 import { useAuth } from "@/lib/useAuth";
 import { fileUrl } from "@/lib/media";
 import Landing from "@/components/Landing";
@@ -15,24 +23,80 @@ interface EventRow {
   photo_count: number;
   created_at: string;
   cover_key: string | null;
+  is_archived: boolean;
+  cover_focal_x: number;
+  cover_focal_y: number;
 }
 
 export default function Home() {
   const { user } = useAuth();
   const [events, setEvents] = useState<EventRow[]>([]);
+  const [archivedCount, setArchivedCount] = useState(0);
+  // Archived events are a separate view, not a filter over the same list — a
+  // studio's finished weddings would otherwise bury the ones still in progress.
+  const [showArchived, setShowArchived] = useState(false);
   const [name, setName] = useState("");
   const [allowDownloads, setAllowDownloads] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [archiving, setArchiving] = useState<string | null>(null);
+  // The last archive/restore, so it can be taken back without hunting for the
+  // event in the other view. Archiving is safe, but it does make an event
+  // vanish from the list you're looking at, and that wants an obvious way back.
+  const [lastAction, setLastAction] = useState<{ ev: EventRow; archived: boolean } | null>(null);
 
   const isPhotographer = user?.role === "photographer";
 
-  async function load() {
-    const res = await fetch("/api/events");
-    if (res.ok) setEvents(await res.json());
-  }
+  const load = useCallback(async () => {
+    const res = await fetch(`/api/events${showArchived ? "?archived=1" : ""}`);
+    if (!res.ok) return;
+    const json = await res.json();
+    setEvents(json.events ?? []);
+    setArchivedCount(json.archivedCount ?? 0);
+  }, [showArchived]);
+
   useEffect(() => {
     if (isPhotographer) load();
-  }, [isPhotographer]);
+  }, [isPhotographer, load]);
+
+  /**
+   * Archive or restore one event without leaving the dashboard.
+   *
+   * The card is dropped from the list optimistically — it belongs to the other
+   * view now — and restored if the request fails, so a dead network doesn't
+   * leave the screen claiming something that didn't happen.
+   */
+  async function toggleArchive(ev: EventRow) {
+    const next = !ev.is_archived;
+    setArchiving(ev.id);
+    setEvents((list) => list.filter((e) => e.id !== ev.id));
+    setArchivedCount((n) => Math.max(0, n + (next ? 1 : -1)));
+
+    const res = await fetch(`/api/events/${ev.id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ is_archived: next }),
+    }).catch(() => null);
+    setArchiving(null);
+
+    if (!res?.ok) {
+      setArchivedCount((n) => Math.max(0, n - (next ? 1 : -1)));
+      load(); // put the card back the way the server sees it
+      return;
+    }
+    setLastAction({ ev: { ...ev, is_archived: next }, archived: next });
+  }
+
+  async function undoLastAction() {
+    if (!lastAction) return;
+    const { ev } = lastAction;
+    setLastAction(null);
+    await fetch(`/api/events/${ev.id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ is_archived: !ev.is_archived }),
+    }).catch(() => {});
+    load();
+  }
 
   async function createEvent(e: React.FormEvent) {
     e.preventDefault();
@@ -68,10 +132,25 @@ export default function Home() {
             Events
           </h1>
         </div>
-        <span className="data flex items-center gap-2 text-sm text-muted">
-          <Images className="h-4 w-4" />
-          {events.length} {events.length === 1 ? "event" : "events"}
-        </span>
+        <div className="flex items-center gap-4">
+          <span className="data flex items-center gap-2 text-sm text-muted">
+            <Images className="h-4 w-4" />
+            {events.length} {events.length === 1 ? "event" : "events"}
+          </span>
+          {(archivedCount > 0 || showArchived) && (
+            <button
+              onClick={() => {
+                // The undo bar refers to the list you were just looking at.
+                setLastAction(null);
+                setShowArchived((v) => !v);
+              }}
+              className={`btn ${showArchived ? "btn-mark" : "btn-line"}`}
+            >
+              <Archive className="h-4 w-4" />
+              {showArchived ? "Back to active" : `Archived · ${archivedCount}`}
+            </button>
+          )}
+        </div>
       </motion.section>
 
       <motion.div
@@ -105,6 +184,28 @@ export default function Home() {
         </form>
       </motion.div>
 
+      {lastAction && (
+        <div className="panel flex flex-wrap items-center gap-3 p-4">
+          <p className="text-sm text-muted">
+            <span className="text-ink">{lastAction.ev.name}</span>{" "}
+            {lastAction.archived ? "archived" : "restored to active events"}.
+            {lastAction.archived && " Guest links keep working."}
+          </p>
+          <div className="ml-auto flex gap-2">
+            <button onClick={undoLastAction} className="btn btn-line">
+              <Undo2 className="h-4 w-4" />
+              Undo
+            </button>
+            <button
+              onClick={() => setLastAction(null)}
+              className="data text-xs uppercase tracking-wider text-muted transition hover:text-ink"
+            >
+              Dismiss
+            </button>
+          </div>
+        </div>
+      )}
+
       <ul className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
         {events.map((ev, i) => (
           <motion.li
@@ -113,7 +214,33 @@ export default function Home() {
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.4, ease: [0.22, 1, 0.36, 1], delay: 0.1 + (i % 6) * 0.05 }}
             whileHover={{ y: -4 }}
+            className="group/card relative"
           >
+            {/* Archive / restore, as a sibling of the card link rather than a
+                child — a <button> nested inside an <a> is invalid HTML and the
+                click would fight the navigation. Sits above the cover on its
+                own layer instead. */}
+            <button
+              onClick={() => toggleArchive(ev)}
+              disabled={archiving === ev.id}
+              title={ev.is_archived ? "Restore to active events" : "Archive this event"}
+              aria-label={
+                ev.is_archived ? `Restore ${ev.name}` : `Archive ${ev.name}`
+              }
+              className="data absolute left-3 top-3 z-10 inline-flex items-center gap-1.5 rounded-md bg-black/55 px-2 py-1 text-[11px] text-white opacity-0 backdrop-blur transition hover:bg-black/75 focus-visible:opacity-100 disabled:opacity-40 group-hover/card:opacity-100 max-sm:opacity-100"
+            >
+              {ev.is_archived ? (
+                <>
+                  <ArchiveRestore className="h-3 w-3" />
+                  {archiving === ev.id ? "Restoring…" : "Restore"}
+                </>
+              ) : (
+                <>
+                  <Archive className="h-3 w-3" />
+                  {archiving === ev.id ? "Archiving…" : "Archive"}
+                </>
+              )}
+            </button>
             <a
               href={`/events/${ev.id}`}
               className="panel group flex h-full flex-col overflow-hidden p-0 transition-colors hover:border-mark/40"
@@ -127,6 +254,13 @@ export default function Home() {
                     src={fileUrl(ev.cover_key)}
                     alt=""
                     loading="lazy"
+                    // The stored focal point decides what survives the 16:10
+                    // crop — centre-cropping a portrait loses the faces.
+                    style={{
+                      objectPosition: `${(ev.cover_focal_x ?? 0.5) * 100}% ${
+                        (ev.cover_focal_y ?? 0.5) * 100
+                      }%`,
+                    }}
                     className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-[1.04]"
                   />
                 ) : (
@@ -161,12 +295,15 @@ export default function Home() {
         {events.length === 0 && (
           <li className="panel col-span-full flex flex-col items-center gap-3 p-14 text-center">
             <span className="flex h-12 w-12 items-center justify-center rounded-xl border border-line bg-mark/10 text-mark">
-              <FolderPlus className="h-6 w-6" />
+              {showArchived ? <Archive className="h-6 w-6" /> : <FolderPlus className="h-6 w-6" />}
             </span>
-            <p className="font-display text-lg font-semibold">No events yet</p>
+            <p className="font-display text-lg font-semibold">
+              {showArchived ? "Nothing archived" : "No events yet"}
+            </p>
             <p className="mx-auto max-w-sm text-sm leading-relaxed text-muted">
-              Create your first event above — upload the take, share one QR, and
-              let every guest find themselves.
+              {showArchived
+                ? "Archive a finished event from its card to tuck it away here. Guest links keep working."
+                : "Create your first event above — upload the take, share one QR, and let every guest find themselves."}
             </p>
           </li>
         )}

@@ -3,6 +3,8 @@ import { Readable } from "stream";
 import { ZipArchive } from "archiver";
 import { query } from "@/lib/db";
 import { getObject, isVideoFile } from "@/lib/storage";
+import { getCurrentUser } from "@/lib/auth";
+import { hasPass } from "@/lib/guestpass";
 
 export const runtime = "nodejs";
 export const maxDuration = 60;
@@ -32,13 +34,35 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "eventId and photoIds are required" }, { status: 400 });
   }
 
-  const [event] = await query<{ name: string; allow_downloads: boolean }>(
-    `SELECT name, allow_downloads FROM events WHERE id = $1`,
+  const [event] = await query<{
+    name: string;
+    allow_downloads: boolean;
+    photographer_id: string;
+    has_download_pin: boolean;
+  }>(
+    `SELECT name, allow_downloads, photographer_id,
+            download_pin_hash IS NOT NULL AS has_download_pin
+       FROM events WHERE id = $1`,
     [eventId],
   );
   if (!event) return NextResponse.json({ error: "event not found" }, { status: 404 });
   if (!event.allow_downloads) {
     return NextResponse.json({ error: "downloads are disabled for this event" }, { status: 403 });
+  }
+
+  // Download PIN: a second gate that applies only to taking files, so a client
+  // can browse a gallery freely without being able to hand the ZIP on. The
+  // owner is exempt — it's their own take. 428 (not 403) so the client knows to
+  // prompt for the PIN rather than report a flat refusal.
+  if (event.has_download_pin) {
+    const user = await getCurrentUser();
+    const isOwner = user?.id === event.photographer_id;
+    if (!isOwner && !(await hasPass("download", eventId))) {
+      return NextResponse.json(
+        { error: "This event needs a download PIN.", pin_required: true },
+        { status: 428 },
+      );
+    }
   }
 
   // event_id in the WHERE keeps a guest from smuggling other events' photo ids.

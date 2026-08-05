@@ -4,31 +4,52 @@ import { getCurrentUser } from "@/lib/auth";
 
 export const runtime = "nodejs";
 
-/** List the signed-in photographer's own events. */
-export async function GET() {
+/**
+ * List the signed-in photographer's own events.
+ *
+ * Archived events are hidden by default — a studio accumulates finished
+ * weddings faster than live ones, and they'd otherwise bury the current work.
+ * `?archived=1` shows them instead; nothing is ever deleted either way.
+ */
+export async function GET(req: NextRequest) {
   const user = await getCurrentUser();
   if (!user || user.role !== "photographer") {
     return NextResponse.json({ error: "photographer login required" }, { status: 401 });
   }
+  const wantArchived = req.nextUrl.searchParams.get("archived") === "1";
+
   const events = await query(
-    `SELECT e.id, e.name, e.privacy_type, e.allow_downloads, e.share_slug, e.created_at,
+    `SELECT e.id, e.name, e.privacy_type, e.allow_downloads, e.share_slug,
+            e.created_at, e.is_archived, e.theme,
+            e.cover_focal_x, e.cover_focal_y,
             COUNT(p.id)::int AS photo_count,
-            -- Newest watermarked web copy = the card cover thumbnail. Only
-            -- 'web/' keys are used (safe on the CDN; originals stay gated).
-            (SELECT p2.web_key
-               FROM photos p2
-              WHERE p2.event_id = e.id
-                AND p2.web_key LIKE 'web/%'
-              ORDER BY p2.uploaded_at DESC
-              LIMIT 1) AS cover_key
+            -- The chosen cover if there is one, else the newest watermarked web
+            -- copy. Only 'web/' keys are eligible: those are safe on the public
+            -- CDN, whereas originals stay behind the auth-gated /api/file.
+            COALESCE(
+              (SELECT c.web_key FROM photos c
+                WHERE c.id = e.cover_photo_id AND c.web_key LIKE 'web/%'),
+              (SELECT p2.web_key FROM photos p2
+                WHERE p2.event_id = e.id AND p2.web_key LIKE 'web/%'
+                ORDER BY p2.uploaded_at DESC
+                LIMIT 1)
+            ) AS cover_key
        FROM events e
        LEFT JOIN photos p ON p.event_id = e.id
-      WHERE e.photographer_id = $1
+      WHERE e.photographer_id = $1 AND e.is_archived = $2
       GROUP BY e.id
       ORDER BY e.created_at DESC`,
+    [user.id, wantArchived],
+  );
+
+  // So the dashboard can offer "Archived (N)" without a second round trip.
+  const [{ count: archivedCount }] = await query<{ count: number }>(
+    `SELECT COUNT(*)::int AS count FROM events
+      WHERE photographer_id = $1 AND is_archived = true`,
     [user.id],
   );
-  return NextResponse.json(events);
+
+  return NextResponse.json({ events, archivedCount });
 }
 
 export async function POST(req: NextRequest) {

@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { getObject, isVideoFile, presignDownload, storageDriver } from "@/lib/storage";
 import { query } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth";
+import { hasPass } from "@/lib/guestpass";
 
 export const runtime = "nodejs";
 
@@ -37,12 +38,16 @@ export async function GET(
 
   if (!key.startsWith("web/")) {
     const [photo] = await query<{
+      event_id: string;
       allow_downloads: boolean;
       photographer_id: string;
+      has_download_pin: boolean;
       web_key: string | null;
       storage_key: string;
     }>(
-      `SELECT e.allow_downloads, e.photographer_id, p.web_key, p.storage_key
+      `SELECT e.id AS event_id, e.allow_downloads, e.photographer_id,
+              e.download_pin_hash IS NOT NULL AS has_download_pin,
+              p.web_key, p.storage_key
          FROM photos p JOIN events e ON e.id = p.event_id
         WHERE p.storage_key = $1`,
       [key],
@@ -57,6 +62,14 @@ export async function GET(
       const isOwner = user?.id === photo.photographer_id;
       if (!isOwner && !photo.allow_downloads) {
         return NextResponse.json({ error: "downloads are disabled for this event" }, { status: 403 });
+      }
+      // Same PIN gate the bulk ZIP enforces — otherwise a guest could sidestep
+      // it by pulling originals one key at a time.
+      if (!isOwner && photo.has_download_pin && !(await hasPass("download", photo.event_id))) {
+        return NextResponse.json(
+          { error: "This event needs a download PIN.", pin_required: true },
+          { status: 428 },
+        );
       }
     }
   }

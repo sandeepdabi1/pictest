@@ -22,12 +22,18 @@ export default function Lightbox({
   onClose,
   onIndex,
   allowDownloads = false,
+  onDownloadBlocked,
 }: {
   items: LightboxItem[];
   index: number;
   onClose: () => void;
   onIndex: (i: number) => void;
   allowDownloads?: boolean;
+  /**
+   * Supplied when the event has a download PIN. Intercepts the download so the
+   * guest gets the PIN prompt instead of a 428 they can't act on.
+   */
+  onDownloadBlocked?: () => void;
 }) {
   const count = items.length;
   const prev = useCallback(() => onIndex((index - 1 + count) % count), [index, count, onIndex]);
@@ -67,6 +73,17 @@ export default function Lightbox({
             <a
               href={`/api/file/${item.storage_key}`}
               download={item.original_filename}
+              onClick={
+                onDownloadBlocked
+                  ? (e) => {
+                      // The caller only supplies this when it already knows the
+                      // PIN is outstanding, so prompt instead of navigating to a
+                      // 428 the browser would render as raw JSON.
+                      e.preventDefault();
+                      onDownloadBlocked();
+                    }
+                  : undefined
+              }
               className="data text-xs uppercase tracking-wider text-paper/80 transition hover:text-paper"
             >
               ↓ Download

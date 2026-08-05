@@ -1,16 +1,34 @@
 import { NextRequest, NextResponse } from "next/server";
 import { query } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth";
+import { listPhotos, countPhotos } from "@/lib/gallery-query";
+import {
+  normalizeSort,
+  normalizeTheme,
+  DEFAULT_SORT,
+  type SortStrategy,
+} from "@/lib/gallery";
+
+/** Columns the owner is allowed to see and edit. Kept in one place so GET and
+ *  PATCH can never drift apart on what they return. */
+const EVENT_FIELDS = `id, name, privacy_type, allow_downloads, allow_guest_uploads,
+        watermark_url, share_slug, anonymous_slug, sort_strategy, theme,
+        is_archived, see_previous_photos, cover_photo_id, cover_focal_x,
+        cover_focal_y,
+        gallery_password_hash IS NOT NULL AS has_gallery_password,
+        download_pin_hash     IS NOT NULL AS has_download_pin,
+        created_at`;
+
+/** First page size for the owner gallery; more arrive from /photos on scroll. */
+const FIRST_PAGE = 120;
 
 export async function GET(
-  _req: NextRequest,
+  req: NextRequest,
   { params }: { params: Promise<{ id: string }> },
 ) {
   const { id } = await params;
   const [event] = await query<Record<string, unknown>>(
-    `SELECT id, name, photographer_id, privacy_type, allow_downloads, allow_guest_uploads,
-            watermark_url, share_slug, created_at
-       FROM events WHERE id = $1`,
+    `SELECT ${EVENT_FIELDS}, photographer_id FROM events WHERE id = $1`,
     [id],
   );
   if (!event) return NextResponse.json({ error: "not found" }, { status: 404 });
@@ -24,13 +42,26 @@ export async function GET(
   }
   delete event.photographer_id;
 
-  const photos = await query(
-    `SELECT id, original_filename, relative_path, storage_key, web_key,
-            width, height, indexed, status, error, uploaded_at, folder_id,
-            uploaded_by IS NOT NULL AS is_guest_upload
-       FROM photos WHERE event_id = $1 ORDER BY uploaded_at DESC`,
-    [id],
+  // The photographer's own preference wins over the event default in their
+  // dashboard; guests always get the event's setting (see /api/g/[slug]/photos).
+  const [me] = await query<{ sort_strategy: string | null }>(
+    `SELECT sort_strategy FROM users WHERE id = $1`,
+    [user.id],
   );
+  const strategy: SortStrategy = normalizeSort(
+    req.nextUrl.searchParams.get("sort") ?? me?.sort_strategy ?? event.sort_strategy,
+    DEFAULT_SORT,
+  );
+
+  const folderId = req.nextUrl.searchParams.get("folder");
+  const page = await listPhotos({
+    eventId: id,
+    strategy,
+    limit: FIRST_PAGE,
+    folderId,
+  });
+  const total = await countPhotos({ eventId: id, folderId });
+
   // Folders (albums) with a live photo count each, in tab order.
   const folders = await query(
     `SELECT f.id, f.name, f.position, COUNT(p.id)::int AS photo_count
@@ -41,15 +72,71 @@ export async function GET(
       ORDER BY f.position, f.created_at`,
     [id],
   );
-  return NextResponse.json({ event, photos, folders });
+  // Counts for the folder tabs the photo query doesn't cover.
+  const [{ unsorted_count: unsortedCount }] = await query<{ unsorted_count: number }>(
+    `SELECT COUNT(*)::int AS unsorted_count
+       FROM photos WHERE event_id = $1 AND folder_id IS NULL`,
+    [id],
+  );
+  const [{ count: allCount }] = await query<{ count: number }>(
+    `SELECT COUNT(*)::int AS count FROM photos WHERE event_id = $1`,
+    [id],
+  );
+
+  // Cover for the settings preview: the chosen photo, else the newest web copy.
+  // Same COALESCE the dashboard list uses, so the two never disagree.
+  const [cover] = await query<{ cover_key: string | null }>(
+    `SELECT COALESCE(
+              (SELECT c.web_key FROM photos c
+                WHERE c.id = $2::uuid AND c.web_key LIKE 'web/%'),
+              (SELECT p.web_key FROM photos p
+                WHERE p.event_id = $1 AND p.web_key LIKE 'web/%'
+                ORDER BY p.uploaded_at DESC LIMIT 1)
+            ) AS cover_key`,
+    [id, event.cover_photo_id ?? null],
+  );
+  const coverKey = cover?.cover_key ?? null;
+  // Whole-event tallies. These can't be derived from the first page any more,
+  // and the badges they feed are about the take as a whole.
+  const [tallies] = await query<{
+    pending_count: number;
+    indexed_count: number;
+    failed_count: number;
+  }>(
+    // Parenthesised before the cast: `count(*) filter (...)::int` leans on
+    // grammar precedence that's easy to misread, and this is unambiguous.
+    `SELECT (COUNT(*) FILTER (WHERE status IN ('pending','processing')))::int AS pending_count,
+            (COUNT(*) FILTER (WHERE indexed))::int                           AS indexed_count,
+            (COUNT(*) FILTER (WHERE status = 'failed'))::int                 AS failed_count
+       FROM photos WHERE event_id = $1`,
+    [id],
+  );
+
+  return NextResponse.json({
+    event,
+    photos: page.photos,
+    nextCursor: page.nextCursor,
+    total,
+    allCount,
+    unsortedCount,
+    pendingCount: tallies?.pending_count ?? 0,
+    indexedCount: tallies?.indexed_count ?? 0,
+    failedCount: tallies?.failed_count ?? 0,
+    coverKey: coverKey ?? null,
+    sort: strategy,
+    userSort: me?.sort_strategy ?? null,
+    folders,
+  });
 }
 
 /**
- * Update event settings. Owner-only. Toggles surfaced in the UI:
- * `allow_downloads`, `allow_guest_uploads`, and `privacy_type`
- * ('big_public' = open gallery, 'selfie_only' = each guest must selfie-match;
- * the guest page shows no browsable grid). Only the fields present in the
- * body are changed (COALESCE leaves the rest untouched).
+ * Update event settings. Owner-only. Only the fields present in the body are
+ * changed (COALESCE leaves the rest untouched), so the UI can PATCH one toggle
+ * at a time without echoing back the whole event.
+ *
+ * Credentials (gallery password, download PIN) and the anonymous link are NOT
+ * settable here — they live on /api/events/[id]/security, which hashes them and
+ * never reflects them back.
  */
 export async function PATCH(
   req: NextRequest,
@@ -62,23 +149,66 @@ export async function PATCH(
   }
 
   const body = await req.json().catch(() => ({}));
-  const allowDownloads =
-    typeof body.allow_downloads === "boolean" ? body.allow_downloads : null;
-  const allowGuestUploads =
-    typeof body.allow_guest_uploads === "boolean" ? body.allow_guest_uploads : null;
+  const bool = (v: unknown) => (typeof v === "boolean" ? v : null);
+
   const privacyType = ["big_public", "selfie_only"].includes(body.privacy_type)
     ? body.privacy_type
     : null;
+  const sortStrategy =
+    body.sort_strategy === undefined ? null : normalizeSort(body.sort_strategy);
+  const theme = body.theme === undefined ? null : normalizeTheme(body.theme);
+
+  // Focal point is a normalised 0..1 pair; anything outside that is a bug in the
+  // caller, so clamp rather than reject and leave the cover subtly wrong.
+  const clamp01 = (v: unknown) =>
+    typeof v === "number" && Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : null;
+  const focalX = clamp01(body.cover_focal_x);
+  const focalY = clamp01(body.cover_focal_y);
+
+  // Explicit null means "clear the cover and fall back to newest photo".
+  const coverProvided = "cover_photo_id" in body;
+  const coverPhotoId =
+    typeof body.cover_photo_id === "string" ? body.cover_photo_id : null;
 
   const [event] = await query(
-    `UPDATE events
-        SET allow_downloads     = COALESCE($3, allow_downloads),
-            allow_guest_uploads = COALESCE($4, allow_guest_uploads),
-            privacy_type        = COALESCE($5, privacy_type)
-      WHERE id = $1 AND photographer_id = $2
-      RETURNING id, name, privacy_type, allow_downloads, allow_guest_uploads,
-                watermark_url, share_slug, created_at`,
-    [id, user.id, allowDownloads, allowGuestUploads, privacyType],
+    `UPDATE events e
+        SET allow_downloads     = COALESCE($3,  allow_downloads),
+            allow_guest_uploads = COALESCE($4,  allow_guest_uploads),
+            privacy_type        = COALESCE($5,  privacy_type),
+            sort_strategy       = COALESCE($6,  sort_strategy),
+            theme               = COALESCE($7,  theme),
+            is_archived         = COALESCE($8,  is_archived),
+            see_previous_photos = COALESCE($9,  see_previous_photos),
+            cover_focal_x       = COALESCE($10, cover_focal_x),
+            cover_focal_y       = COALESCE($11, cover_focal_y),
+            -- Only accept a cover that is actually a photo in THIS event,
+            -- otherwise one owner could point their cover at another's frame.
+            cover_photo_id      = CASE
+              WHEN $12::boolean IS NOT TRUE THEN cover_photo_id
+              WHEN $13::uuid IS NULL THEN NULL
+              WHEN EXISTS (
+                SELECT 1 FROM photos p
+                 WHERE p.id = $13::uuid AND p.event_id = e.id
+              ) THEN $13::uuid
+              ELSE cover_photo_id
+            END
+      WHERE e.id = $1 AND e.photographer_id = $2
+      RETURNING ${EVENT_FIELDS}`,
+    [
+      id,
+      user.id,
+      bool(body.allow_downloads),
+      bool(body.allow_guest_uploads),
+      privacyType,
+      sortStrategy,
+      theme,
+      bool(body.is_archived),
+      bool(body.see_previous_photos),
+      focalX,
+      focalY,
+      coverProvided,
+      coverPhotoId,
+    ],
   );
   if (!event) return NextResponse.json({ error: "not found" }, { status: 404 });
   return NextResponse.json(event);

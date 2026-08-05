@@ -20,6 +20,7 @@ import {
 } from "@/lib/storage";
 import { detectFaces, detectVideoFaces, toVectorLiteral, type DetectedFace } from "@/lib/ai";
 import { makeWebVersion } from "@/lib/watermark";
+import { readCapturedAt } from "@/lib/exif";
 
 const MAX_ATTEMPTS = 3;
 
@@ -131,6 +132,12 @@ async function processOne(photo: PendingPhoto): Promise<void> {
     return;
   }
 
+  // When the shutter actually fired. Read from the pristine original, before
+  // any re-encode: makeWebVersion() drops EXIF, so this is the only point the
+  // tag is still there. Null (no EXIF) is normal — CAPTURED_AT_* sorting falls
+  // back to uploaded_at.
+  const capturedAt = await readCapturedAt(original);
+
   // Web copy (compressed + watermarked) — best-effort; on failure we fall back to
   // serving the original, matching the previous inline behaviour.
   let webKey: string | null = null;
@@ -165,9 +172,10 @@ async function processOne(photo: PendingPhoto): Promise<void> {
     `UPDATE photos
         SET status = 'ready', indexed = $2, error = NULL,
             web_key = COALESCE($3, storage_key),
-            width = $4, height = $5
+            width = $4, height = $5,
+            captured_at = $6
       WHERE id = $1`,
-    [photo.id, indexed, webKey, width, height],
+    [photo.id, indexed, webKey, width, height, capturedAt],
   );
 
   if (indexed) {

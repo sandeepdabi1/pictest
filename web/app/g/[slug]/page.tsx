@@ -1,69 +1,77 @@
 import { notFound } from "next/navigation";
 import type { Metadata } from "next";
-import { query } from "@/lib/db";
 import { fileUrl } from "@/lib/media";
+import { listPhotos, countPhotos } from "@/lib/gallery-query";
+import { query } from "@/lib/db";
+import { resolveGuestEvent, isLocked, uploadedSinceFor, toGuestPhoto } from "@/lib/guestevent";
 import GuestUpload from "@/components/GuestUpload";
-import GuestPeek from "@/components/GuestPeek";
+import GuestGalleryView from "@/components/GuestGalleryView";
+import GalleryLock from "@/components/GalleryLock";
 
 export const runtime = "nodejs";
 
-type EventRow = {
-  id: string;
-  name: string;
-  allow_downloads: boolean;
-  allow_guest_uploads: boolean;
-  privacy_type: string;
-};
-type PhotoRow = {
-  id: string;
-  original_filename: string;
-  web_key: string | null;
-  storage_key: string;
-};
+/** First page rendered into the HTML; the rest arrive on scroll. */
+const FIRST_PAGE = 60;
+
 type FolderRow = { id: string; name: string; photo_count: number };
 
 async function loadGallery(slug: string, folderParam?: string) {
-  const [event] = await query<EventRow>(
-    `SELECT id, name, allow_downloads, allow_guest_uploads, privacy_type
-       FROM events WHERE share_slug = $1`,
-    [slug],
-  );
+  const event = await resolveGuestEvent(slug);
   if (!event) return null;
 
   // Selfie-only privacy: guests never get a browsable list — no folder tabs,
   // no preview grid, no cover photo in link previews. Each guest sees only
   // their own matches, via /api/match on the find page.
   const isPrivate = event.privacy_type === "selfie_only";
+  const locked = await isLocked(event);
 
-  const folders = isPrivate
-    ? []
-    : await query<FolderRow>(
-        `SELECT f.id, f.name, COUNT(p.id)::int AS photo_count
-           FROM folders f
-           LEFT JOIN photos p ON p.folder_id = f.id
-          WHERE f.event_id = $1
-          GROUP BY f.id
-          ORDER BY f.position, f.created_at`,
-        [event.id],
-      );
+  // Nothing below this line runs for a locked or private gallery — the photos
+  // must not be read at all, let alone reach the HTML.
+  if (locked || isPrivate) {
+    return { event, locked, isPrivate, photos: [], total: 0, folders: [], activeFolder: null, nextCursor: null };
+  }
+
+  const uploadedSince = await uploadedSinceFor(event);
+
+  const folders = await query<FolderRow>(
+    `SELECT f.id, f.name, COUNT(p.id)::int AS photo_count
+       FROM folders f
+       LEFT JOIN photos p ON p.folder_id = f.id
+      WHERE f.event_id = $1
+      GROUP BY f.id
+      ORDER BY f.position, f.created_at`,
+    [event.id],
+  );
   // Only honour a folder filter that actually belongs to this event.
   const activeFolder = folders.find((f) => f.id === folderParam)?.id ?? null;
-  const folderClause = activeFolder ? `AND folder_id = $2` : ``;
-  const params = activeFolder ? [event.id, activeFolder] : [event.id];
 
-  const photos = isPrivate
-    ? []
-    : await query<PhotoRow>(
-        `SELECT id, original_filename, web_key, storage_key
-           FROM photos WHERE event_id = $1 ${folderClause}
-          ORDER BY uploaded_at DESC LIMIT 12`,
-        params,
-      );
-  const [{ count }] = await query<{ count: number }>(
-    `SELECT COUNT(*)::int AS count FROM photos WHERE event_id = $1 ${folderClause}`,
-    params,
-  );
-  return { event, photos, total: count, folders, activeFolder, isPrivate };
+  const page = await listPhotos({
+    eventId: event.id,
+    strategy: event.sort_strategy,
+    limit: FIRST_PAGE,
+    folderId: activeFolder,
+    readyOnly: true,
+    uploadedSince,
+  });
+  const total = await countPhotos({
+    eventId: event.id,
+    folderId: activeFolder,
+    readyOnly: true,
+    uploadedSince,
+  });
+
+  return {
+    event,
+    locked,
+    isPrivate,
+    // Same reduction the paginated route applies — internal state must not ride
+    // into the HTML just because this page happens to query the rows directly.
+    photos: page.photos.map(toGuestPhoto),
+    nextCursor: page.nextCursor,
+    total,
+    folders,
+    activeFolder,
+  };
 }
 
 export async function generateMetadata({
@@ -76,11 +84,14 @@ export async function generateMetadata({
   if (!data) return { title: "Event gallery" };
 
   const title = `${data.event.name} — find your photos`;
-  const description = data.isPrivate
-    ? `Private gallery for ${data.event.name}. Take a selfie to see the photos you're in — no app, no sign-up.`
-    : `${data.total} photos from ${data.event.name}. One selfie finds every frame you're in — no app, no sign-up.`;
+  const description = data.locked
+    ? `${data.event.name} is a password-protected gallery.`
+    : data.isPrivate
+      ? `Private gallery for ${data.event.name}. Take a selfie to see the photos you're in — no app, no sign-up.`
+      : `${data.total} photos from ${data.event.name}. One selfie finds every frame you're in — no app, no sign-up.`;
   // First public (watermarked) web copy doubles as the WhatsApp/social preview.
-  // (Empty for private events — no photo may leak into link previews.)
+  // Empty for private *and* locked events — a link preview must never become a
+  // way around the gate.
   const cover = data.photos.find((p) => p.web_key?.startsWith("web/"))?.web_key;
   return {
     title,
@@ -106,7 +117,9 @@ export default async function GuestGallery({
   const { folder } = await searchParams;
   const data = await loadGallery(slug, folder);
   if (!data) notFound();
-  const { event, photos, total, folders, activeFolder, isPrivate } = data;
+  const { event, photos, total, folders, activeFolder, isPrivate, locked, nextCursor } = data;
+
+  if (locked) return <GalleryLock slug={slug} eventName={event.name} />;
 
   return (
     <div className="space-y-14">
@@ -137,6 +150,7 @@ export default async function GuestGallery({
         <p className="eyebrow">
           No app · no sign-up{isPrivate && " · private gallery"} · downloads{" "}
           {event.allow_downloads ? "enabled" : "off"}
+          {event.has_download_pin && event.allow_downloads && " (PIN)"}
           {event.allow_guest_uploads && " · guests can add photos"}
         </p>
       </section>
@@ -145,10 +159,7 @@ export default async function GuestGallery({
 
       {folders.length > 0 && (
         <nav className="flex flex-wrap justify-center gap-2">
-          <a
-            href={`/g/${slug}`}
-            className={`btn ${activeFolder ? "btn-line" : "btn-mark"}`}
-          >
+          <a href={`/g/${slug}`} className={`btn ${activeFolder ? "btn-line" : "btn-mark"}`}>
             All
           </a>
           {folders.map((f) => (
@@ -166,15 +177,29 @@ export default async function GuestGallery({
       {photos.length > 0 && (
         <section className="rule space-y-4 pt-10">
           <div className="flex items-center justify-between">
-            <span className="eyebrow">A peek at the sheet</span>
+            <span className="eyebrow">The contact sheet</span>
             <span className="eyebrow">{total} exp.</span>
           </div>
-          <GuestPeek photos={photos} allowDownloads={event.allow_downloads} />
-          {total > photos.length && (
-            <p className="text-center text-sm text-muted">
-              + {total - photos.length} more — find yours with a selfie above.
-            </p>
-          )}
+          <GuestGalleryView
+            slug={slug}
+            theme={event.theme}
+            initialPhotos={photos}
+            initialCursor={nextCursor}
+            folder={activeFolder}
+            allowDownloads={event.allow_downloads}
+            needsDownloadPin={event.has_download_pin}
+            pinJoinTime={!event.see_previous_photos}
+          />
+        </section>
+      )}
+
+      {!isPrivate && photos.length === 0 && (
+        <section className="rule pt-10 text-center">
+          <p className="text-sm text-muted">
+            {event.see_previous_photos
+              ? "No photos here yet — check back once the photographer uploads."
+              : "You'll see photos from this point on, as the photographer uploads them."}
+          </p>
         </section>
       )}
     </div>

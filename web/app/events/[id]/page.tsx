@@ -9,25 +9,30 @@ import {
   Upload,
   FolderUp,
   Info,
-  Play,
+  SlidersHorizontal,
+  Archive,
+  Lock,
+  KeyRound,
+  ChevronLeft,
+  ChevronRight,
+  Pencil,
+  Trash2,
+  FolderInput,
 } from "lucide-react";
 import ShareModal from "@/components/ShareModal";
+import FolderTransfer from "@/components/FolderTransfer";
 import UnlockDownloads from "@/components/UnlockDownloads";
 import Lightbox from "@/components/Lightbox";
+import PhotoGrid, { type GridPhoto } from "@/components/PhotoGrid";
+import SortMenu from "@/components/SortMenu";
+import GallerySettings, { type GallerySettingsState } from "@/components/GallerySettings";
 import { compressImage } from "@/lib/compress";
-import { fileUrl, isVideoFile } from "@/lib/media";
+import { type SortStrategy } from "@/lib/gallery";
 
-interface Photo {
-  id: string;
-  original_filename: string;
-  relative_path: string | null;
-  storage_key: string;
-  web_key: string | null;
-  indexed: boolean;
-  status: "pending" | "processing" | "ready" | "failed";
-  error: string | null;
-  is_guest_upload: boolean;
+interface Photo extends GridPhoto {
+  relative_path?: string | null;
   folder_id: string | null;
+  status: "pending" | "processing" | "ready" | "failed";
 }
 interface Folder {
   id: string;
@@ -35,16 +40,28 @@ interface Folder {
   position: number;
   photo_count: number;
 }
+interface EventRow extends GallerySettingsState {
+  id: string;
+  name: string;
+  allow_downloads: boolean;
+  allow_guest_uploads: boolean;
+  privacy_type: string;
+  share_slug: string;
+}
 interface EventData {
-  event: {
-    id: string;
-    name: string;
-    allow_downloads: boolean;
-    allow_guest_uploads: boolean;
-    privacy_type: string;
-    share_slug: string;
-  };
+  event: EventRow;
   photos: Photo[];
+  nextCursor: string | null;
+  total: number;
+  allCount: number;
+  unsortedCount: number;
+  pendingCount: number;
+  indexedCount: number;
+  failedCount: number;
+  /** Cover thumbnail for the settings crop preview; null until a photo lands. */
+  coverKey: string | null;
+  sort: SortStrategy;
+  userSort: SortStrategy | null;
   folders: Folder[];
 }
 
@@ -56,27 +73,79 @@ export default function EventPage({ params }: { params: Promise<{ id: string }> 
   const [progress, setProgress] = useState("");
   const [bigBatchTip, setBigBatchTip] = useState<number | null>(null);
   const [showShare, setShowShare] = useState(false);
+  const [showSettings, setShowSettings] = useState(false);
   // Folder view: "all" | "unsorted" | <folderId>.
   const [activeFolder, setActiveFolder] = useState<string>("all");
+  // null = "whatever the server resolves" (the photographer's saved preference,
+  // else the event's own setting). Only a pick from the menu sets this, so the
+  // first load can't stomp a saved preference with a client-side placeholder.
+  const [sortOverride, setSortOverride] = useState<SortStrategy | null>(null);
   const [organizing, setOrganizing] = useState(false);
+  const [transferFolder, setTransferFolder] = useState<Folder | null>(null);
   const [selected, setSelected] = useState<Set<string>>(new Set());
-  const [lightboxIdx, setLightboxIdx] = useState<number | null>(null);
+  const [openId, setOpenId] = useState<string | null>(null);
+  const [loadingMore, setLoadingMore] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
   const dirRef = useRef<HTMLInputElement>(null);
+  const inFlight = useRef(false);
+
+  /** Folder id in the shape the API wants: omitted for "all". */
+  const folderParam = activeFolder === "all" ? null : activeFolder;
 
   const load = useCallback(async () => {
-    const res = await fetch(`/api/events/${id}`);
-    if (res.ok) setData(await res.json());
-  }, [id]);
+    const params = new URLSearchParams();
+    // Omitted on first load so the server's resolution wins.
+    if (sortOverride) params.set("sort", sortOverride);
+    if (folderParam) params.set("folder", folderParam);
+    const res = await fetch(`/api/events/${id}?${params}`);
+    if (!res.ok) return;
+    setData(await res.json());
+  }, [id, sortOverride, folderParam]);
 
   useEffect(() => {
     load();
   }, [load]);
 
+  /**
+   * Append the next keyset page. The cursor is only meaningful under the sort
+   * it was minted with, so this always sends the sort the loaded page came
+   * back with rather than any local state.
+   */
+  const loadMore = useCallback(async () => {
+    if (inFlight.current || !data?.nextCursor) return;
+    inFlight.current = true;
+    setLoadingMore(true);
+    try {
+      const params = new URLSearchParams({ cursor: data.nextCursor, sort: data.sort });
+      if (folderParam) params.set("folder", folderParam);
+      const res = await fetch(`/api/events/${id}/photos?${params}`);
+      if (res.ok) {
+        const json = await res.json();
+        setData((d) => {
+          if (!d) return d;
+          // De-duplicate: an upload landing mid-scroll can put one photo in two
+          // pages.
+          const seen = new Set(d.photos.map((p) => p.id));
+          return {
+            ...d,
+            photos: [...d.photos, ...(json.photos ?? []).filter((p: Photo) => !seen.has(p.id))],
+            nextCursor: json.nextCursor ?? null,
+          };
+        });
+      }
+    } catch {
+      // Cursor untouched — the sentinel retries on the next scroll.
+    } finally {
+      inFlight.current = false;
+      setLoadingMore(false);
+    }
+  }, [data?.nextCursor, data?.sort, folderParam, id]);
+
   // While any photo is still being processed, nudge the background worker and
   // refresh so the gallery shows pending -> processing -> ready in real time.
-  const pendingCount =
-    data?.photos.filter((p) => p.status === "pending" || p.status === "processing").length ?? 0;
+  // The count comes from the server (not the loaded page) because processing
+  // photos may sit beyond the first page.
+  const pendingCount = data?.pendingCount ?? 0;
   useEffect(() => {
     if (pendingCount === 0) return;
     const tick = setInterval(() => {
@@ -85,6 +154,30 @@ export default function EventPage({ params }: { params: Promise<{ id: string }> 
     }, 3000);
     return () => clearInterval(tick);
   }, [pendingCount, id, load]);
+
+  /** Persist the photographer's cross-event sort preference. */
+  async function saveUserSort(next: SortStrategy | null) {
+    setData((d) => (d ? { ...d, userSort: next } : d));
+    await fetch("/api/user/preferences", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ sort_strategy: next }),
+    }).catch(() => {});
+  }
+
+  /**
+   * Change this event's order. Saved to the event so guests get it too, and set
+   * as the local override so the reload below doesn't come back with the old
+   * order from a PATCH that hasn't landed yet.
+   */
+  async function changeSort(next: SortStrategy) {
+    setSortOverride(next);
+    await fetch(`/api/events/${id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ sort_strategy: next }),
+    }).catch(() => {});
+  }
 
   // Phone photo pickers (not the folder picker) get unreliable well before
   // this many items — the OS hand-off itself can stall or silently drop the
@@ -350,6 +443,31 @@ export default function EventPage({ params }: { params: Promise<{ id: string }> 
     load();
   }
 
+  /**
+   * Nudge a folder one place along the tab order. Arrows rather than drag: they
+   * work on a phone, they're reachable from the keyboard, and reordering four
+   * or five folders doesn't need a drag library.
+   *
+   * The whole new order is sent (see the reorder route) and applied optimistically
+   * so the chips move under the finger rather than after a round trip.
+   */
+  async function moveFolder(folderId: string, delta: -1 | 1) {
+    if (!data) return;
+    const list = [...data.folders];
+    const from = list.findIndex((f) => f.id === folderId);
+    const to = from + delta;
+    if (from < 0 || to < 0 || to >= list.length) return;
+    [list[from], list[to]] = [list[to], list[from]];
+
+    setData((d) => (d ? { ...d, folders: list } : d));
+    const res = await fetch(`/api/events/${id}/folders/reorder`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ order: list.map((f) => f.id) }),
+    }).catch(() => null);
+    if (!res?.ok) load(); // put it back the way the server sees it
+  }
+
   // Move the currently selected photos into a folder (or Unsorted when null).
   async function moveSelected(folderId: string | null) {
     if (selected.size === 0) return;
@@ -372,21 +490,10 @@ export default function EventPage({ params }: { params: Promise<{ id: string }> 
   }
 
   if (!data) return <p className="eyebrow">developing…</p>;
-  const { event, photos, folders } = data;
-  const indexed = photos.filter((p) => p.indexed).length;
-  const failedCount = photos.filter((p) => p.status === "failed").length;
-
-  // Photos in the active folder view.
-  const visible = photos.filter((p) =>
-    activeFolder === "all"
-      ? true
-      : activeFolder === "unsorted"
-        ? p.folder_id === null
-        : p.folder_id === activeFolder,
-  );
-  const unsortedCount = photos.filter((p) => p.folder_id === null).length;
+  const { event, photos, folders, allCount, unsortedCount, indexedCount, failedCount } = data;
   // Only "ready" items are previewable; the lightbox navigates within this set.
-  const readyItems = visible.filter((p) => p.status === "ready");
+  const readyItems = photos.filter((p) => p.status === "ready");
+  const openIndex = openId ? readyItems.findIndex((p) => p.id === openId) : -1;
 
   // Folder filter chips — lighter than full buttons.
   const tabCls = (active: boolean) =>
@@ -412,10 +519,10 @@ export default function EventPage({ params }: { params: Promise<{ id: string }> 
           </h1>
           <div className="flex flex-wrap items-center gap-2">
             <span className="data rounded-md border border-line px-2 py-1 text-xs text-muted">
-              {photos.length} {photos.length === 1 ? "frame" : "frames"}
+              {allCount} {allCount === 1 ? "frame" : "frames"}
             </span>
             <span className="data rounded-md border border-line px-2 py-1 text-xs text-muted">
-              {indexed} indexed
+              {indexedCount} indexed
             </span>
             {pendingCount > 0 && (
               <span className="data inline-flex items-center gap-1.5 rounded-md border border-mark/30 bg-mark/10 px-2 py-1 text-xs text-mark">
@@ -431,12 +538,36 @@ export default function EventPage({ params }: { params: Promise<{ id: string }> 
             <span className="data rounded-md border border-line px-2 py-1 text-xs text-muted">
               downloads {event.allow_downloads ? "on" : "off"}
             </span>
+            {/* Gates and archive state, so their effect is visible without
+                opening settings to check. */}
+            {event.has_gallery_password && (
+              <span className="data inline-flex items-center gap-1 rounded-md border border-line px-2 py-1 text-xs text-muted">
+                <Lock className="h-3 w-3" />
+                password
+              </span>
+            )}
+            {event.has_download_pin && (
+              <span className="data inline-flex items-center gap-1 rounded-md border border-line px-2 py-1 text-xs text-muted">
+                <KeyRound className="h-3 w-3" />
+                PIN
+              </span>
+            )}
+            {event.is_archived && (
+              <span className="data inline-flex items-center gap-1 rounded-md border border-line px-2 py-1 text-xs text-muted">
+                <Archive className="h-3 w-3" />
+                archived
+              </span>
+            )}
           </div>
         </div>
         <div className="flex flex-wrap gap-2">
           <button onClick={() => setShowShare(true)} className="btn btn-mark">
             <Share2 className="h-4 w-4" />
             Share / QR
+          </button>
+          <button onClick={() => setShowSettings(true)} className="btn btn-line">
+            <SlidersHorizontal className="h-4 w-4" />
+            Settings
           </button>
           <a href={`/events/${id}/find`} className="btn btn-line">
             <ScanFace className="h-4 w-4" />
@@ -474,6 +605,35 @@ export default function EventPage({ params }: { params: Promise<{ id: string }> 
             setData((d) => (d ? { ...d, event: { ...d.event, privacy_type: v } } : d))
           }
           onClose={() => setShowShare(false)}
+        />
+      )}
+
+      {showSettings && (
+        <GallerySettings
+          eventId={id}
+          coverKey={data.coverKey}
+          state={event}
+          onChange={(patch) =>
+            setData((d) => (d ? { ...d, event: { ...d.event, ...patch } } : d))
+          }
+          onClose={() => setShowSettings(false)}
+        />
+      )}
+
+      {transferFolder && (
+        <FolderTransfer
+          eventId={id}
+          folderId={transferFolder.id}
+          folderName={transferFolder.name}
+          photoCount={transferFolder.photo_count}
+          onDone={() => {
+            // The folder is gone from this event — drop back to All so the view
+            // isn't filtered by a folder that no longer lives here.
+            if (activeFolder === transferFolder.id) setActiveFolder("all");
+            setTransferFolder(null);
+            load();
+          }}
+          onClose={() => setTransferFolder(null)}
         />
       )}
 
@@ -547,7 +707,7 @@ export default function EventPage({ params }: { params: Promise<{ id: string }> 
       <div className="space-y-3">
         <div className="flex flex-wrap items-center gap-2">
           <button onClick={() => setActiveFolder("all")} className={tabCls(activeFolder === "all")}>
-            All · {photos.length}
+            All · {allCount}
           </button>
           <button
             onClick={() => setActiveFolder("unsorted")}
@@ -555,26 +715,54 @@ export default function EventPage({ params }: { params: Promise<{ id: string }> 
           >
             Unsorted · {unsortedCount}
           </button>
-          {folders.map((f) => (
+          {folders.map((f, fi) => (
             <span key={f.id} className="inline-flex items-center">
               <button onClick={() => setActiveFolder(f.id)} className={tabCls(activeFolder === f.id)}>
                 {f.name} · {f.photo_count}
               </button>
               {organizing && (
-                <span className="ml-1 flex gap-1">
+                <span className="ml-1 flex items-center gap-0.5">
+                  <button
+                    onClick={() => moveFolder(f.id, -1)}
+                    disabled={fi === 0}
+                    className="rounded p-0.5 text-muted transition hover:text-ink disabled:opacity-25 disabled:hover:text-muted"
+                    aria-label={`Move ${f.name} earlier`}
+                    title="Move earlier"
+                  >
+                    <ChevronLeft className="h-3.5 w-3.5" />
+                  </button>
+                  <button
+                    onClick={() => moveFolder(f.id, 1)}
+                    disabled={fi === folders.length - 1}
+                    className="rounded p-0.5 text-muted transition hover:text-ink disabled:opacity-25 disabled:hover:text-muted"
+                    aria-label={`Move ${f.name} later`}
+                    title="Move later"
+                  >
+                    <ChevronRight className="h-3.5 w-3.5" />
+                  </button>
                   <button
                     onClick={() => renameFolder(f.id, f.name)}
-                    className="text-xs text-muted transition hover:text-ink"
+                    className="rounded p-0.5 text-muted transition hover:text-ink"
                     aria-label={`Rename ${f.name}`}
+                    title="Rename"
                   >
-                    ✎
+                    <Pencil className="h-3.5 w-3.5" />
+                  </button>
+                  <button
+                    onClick={() => setTransferFolder(f)}
+                    className="rounded p-0.5 text-muted transition hover:text-ink"
+                    aria-label={`Move ${f.name} to another event`}
+                    title="Move to another event"
+                  >
+                    <FolderInput className="h-3.5 w-3.5" />
                   </button>
                   <button
                     onClick={() => deleteFolder(f.id)}
-                    className="text-xs text-muted transition hover:text-mark"
+                    className="rounded p-0.5 text-muted transition hover:text-mark"
                     aria-label={`Delete ${f.name}`}
+                    title="Delete folder"
                   >
-                    ✕
+                    <Trash2 className="h-3.5 w-3.5" />
                   </button>
                 </span>
               )}
@@ -585,15 +773,23 @@ export default function EventPage({ params }: { params: Promise<{ id: string }> 
               + New folder
             </button>
           )}
-          <button
-            onClick={() => {
-              setOrganizing((v) => !v);
-              setSelected(new Set());
-            }}
-            className={`btn ml-auto ${organizing ? "btn-mark" : "btn-line"}`}
-          >
-            {organizing ? "Done" : "Organize"}
-          </button>
+          <div className="ml-auto flex items-center gap-2">
+            <SortMenu
+              value={data.sort}
+              userDefault={data.userSort}
+              onChange={changeSort}
+              onUserDefaultChange={saveUserSort}
+            />
+            <button
+              onClick={() => {
+                setOrganizing((v) => !v);
+                setSelected(new Set());
+              }}
+              className={`btn ${organizing ? "btn-mark" : "btn-line"}`}
+            >
+              {organizing ? "Done" : "Organize"}
+            </button>
+          </div>
         </div>
 
         {organizing && (
@@ -631,101 +827,33 @@ export default function EventPage({ params }: { params: Promise<{ id: string }> 
         )}
       </div>
 
-      <div
-        className={`grid grid-cols-2 gap-1.5 sm:grid-cols-3 lg:grid-cols-4 ${
-          event.allow_downloads ? "" : "no-save"
-        }`}
-        onContextMenu={(e) => !event.allow_downloads && e.preventDefault()}
-      >
-        {visible.map((p, i) => {
-          const ready = p.status === "ready";
-          const isSelected = selected.has(p.id);
-          return (
-            <figure
-              key={p.id}
-              className={`frame ${organizing || ready ? "cursor-pointer" : ""} ${
-                isSelected ? "ring-2 ring-mark ring-offset-1" : ""
-              }`}
-              onClick={
-                organizing
-                  ? () => toggleSelect(p.id)
-                  : ready
-                    ? () => setLightboxIdx(readyItems.findIndex((x) => x.id === p.id))
-                    : undefined
-              }
-            >
-              {ready ? (
-                isVideoFile(p.storage_key) ? (
-                  // Muted first-frame preview; the tap opens the lightbox (which
-                  // plays with sound) rather than being swallowed by a play button.
-                  <video
-                    src={`/api/file/${p.storage_key}`}
-                    playsInline
-                    muted
-                    preload="metadata"
-                    className="aspect-square w-full object-cover"
-                  />
-                ) : (
-                  // eslint-disable-next-line @next/next/no-img-element
-                  <img src={fileUrl(p.web_key ?? p.storage_key)} alt={p.original_filename} loading="lazy" />
-                )
-              ) : (
-                // Not processed yet — show a placeholder instead of fetching the
-                // full-res original (which has no watermark and is slow to load).
-                <div
-                  className="data flex aspect-square items-center justify-center bg-white/[0.04] text-[10px] uppercase tracking-wider text-muted"
-                  title={p.error ?? undefined}
-                >
-                  {p.status === "failed" ? "failed" : "processing…"}
-                </div>
-              )}
-              {ready && isVideoFile(p.storage_key) && (
-                <span className="pointer-events-none absolute inset-0 z-[2] flex items-center justify-center">
-                  <span className="grid h-10 w-10 place-items-center rounded-full bg-black/50 text-white backdrop-blur-sm">
-                    <Play className="h-4 w-4 translate-x-[1px]" fill="currentColor" />
-                  </span>
-                </span>
-              )}
-              {organizing && (
-                <span
-                  className={`absolute right-1 top-1 z-[3] flex h-5 w-5 items-center justify-center rounded-full border text-[11px] ${
-                    isSelected ? "border-mark bg-mark text-white" : "border-white/80 bg-ink/30 text-transparent"
-                  }`}
-                >
-                  ✓
-                </span>
-              )}
-              <span className="data absolute bottom-1 left-1.5 z-[2] text-[10px] text-white/80 mix-blend-difference">
-                {String(i + 1).padStart(2, "0")}
-              </span>
-              {ready && !p.indexed && !organizing && !isVideoFile(p.storage_key) && (
-                <span className="data absolute right-1 top-1 z-[2] bg-mark px-1 py-0.5 text-[9px] uppercase tracking-wider text-white">
-                  no faces
-                </span>
-              )}
-              {p.is_guest_upload && (
-                <span className="data absolute left-1 top-1 z-[2] bg-ink/70 px-1 py-0.5 text-[9px] uppercase tracking-wider text-white">
-                  guest
-                </span>
-              )}
-            </figure>
-          );
-        })}
-        {visible.length === 0 && (
-          <p className="col-span-full text-sm text-muted">
-            {photos.length === 0
-              ? "No frames yet — upload the album above."
-              : "No photos in this folder yet — Organize, select some, and move them here."}
-          </p>
-        )}
-      </div>
+      {/* The owner always sees the contact-sheet layout regardless of the guest
+          theme — reviewing a take and presenting it are different jobs, and a
+          square grid at a fixed density is what you scan fastest. */}
+      <PhotoGrid
+        photos={photos}
+        theme="contact"
+        allowDownloads={event.allow_downloads}
+        selectable={organizing}
+        selected={selected}
+        onToggleSelect={toggleSelect}
+        onOpen={setOpenId}
+        onLoadMore={loadMore}
+        hasMore={data.nextCursor !== null}
+        loadingMore={loadingMore}
+        emptyMessage={
+          allCount === 0
+            ? "No frames yet — upload the album above."
+            : "No photos in this folder yet — Organize, select some, and move them here."
+        }
+      />
 
-      {lightboxIdx !== null && readyItems[lightboxIdx] && (
+      {openIndex >= 0 && (
         <Lightbox
           items={readyItems}
-          index={lightboxIdx}
-          onIndex={setLightboxIdx}
-          onClose={() => setLightboxIdx(null)}
+          index={openIndex}
+          onIndex={(i) => setOpenId(readyItems[i]?.id ?? null)}
+          onClose={() => setOpenId(null)}
           allowDownloads
         />
       )}
