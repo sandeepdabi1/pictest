@@ -13,3 +13,8 @@ models/
 
 # Local Claude Code permission state (machine-specific)
 .claude/settings.local.json
+
+# Network captures. A HAR of a logged-in session contains whatever that session
+# was carrying — auth tokens, cookies, phone numbers, response bodies — so these
+# must never be committed, however useful they are for competitive analysis.
+*.har
