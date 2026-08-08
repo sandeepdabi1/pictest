@@ -36,7 +36,7 @@ async function loadGallery(slug: string, folderParam?: string) {
   const folders = await query<FolderRow>(
     `SELECT f.id, f.name, COUNT(p.id)::int AS photo_count
        FROM folders f
-       LEFT JOIN photos p ON p.folder_id = f.id
+       LEFT JOIN photos p ON p.folder_id = f.id AND p.deleted_at IS NULL
       WHERE f.event_id = $1
       GROUP BY f.id
       ORDER BY f.position, f.created_at`,
@@ -189,6 +189,7 @@ export default async function GuestGallery({
             allowDownloads={event.allow_downloads}
             needsDownloadPin={event.has_download_pin}
             pinJoinTime={!event.see_previous_photos}
+            allowDeleteRequests={event.allow_delete_requests}
           />
         </section>
       )}

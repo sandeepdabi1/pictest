@@ -68,7 +68,7 @@ export async function POST(req: NextRequest) {
   // event_id in the WHERE keeps a guest from smuggling other events' photo ids.
   const rows = await query<{ storage_key: string; original_filename: string }>(
     `SELECT storage_key, original_filename
-       FROM photos WHERE event_id = $1 AND id = ANY($2::uuid[])`,
+       FROM photos WHERE event_id = $1 AND id = ANY($2::uuid[]) AND deleted_at IS NULL`,
     [eventId, ids],
   );
   // Videos are excluded from the ZIP: one large file would blow the function's

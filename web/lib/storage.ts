@@ -125,6 +125,32 @@ export async function getObject(key: string): Promise<Buffer> {
   return fs.readFile(localPath(key));
 }
 
+/**
+ * The first `bytes` of an object.
+ *
+ * For the EXIF backfill: capture time lives in the APP1 segment near the front
+ * of a JPEG, so re-reading 700 whole originals out of B2 to find it would move
+ * gigabytes to extract a few hundred timestamps. B2's S3-compatible API honours
+ * Range, and the marker walk in lib/jpeg.ts is happy with a prefix — unlike
+ * sharp, which needs the file to be complete enough to reach the scan header.
+ *
+ * Falls back to a full read on the local driver, where there is nothing to save.
+ */
+export async function getObjectRange(key: string, bytes: number): Promise<Buffer> {
+  if (DRIVER === "s3") {
+    const res = await s3().send(
+      new GetObjectCommand({
+        Bucket: S3_BUCKET,
+        Key: key,
+        Range: `bytes=0-${Math.max(0, bytes - 1)}`,
+      }),
+    );
+    return Buffer.from(await res.Body!.transformToByteArray());
+  }
+  const buf = await fs.readFile(localPath(key));
+  return buf.subarray(0, bytes);
+}
+
 /** Public URL the browser uses to fetch a stored object. */
 export function publicUrl(key: string): string {
   // Proxied through our own route handler for both drivers — keeps high-res

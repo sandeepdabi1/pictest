@@ -14,7 +14,7 @@ import {
 const EVENT_FIELDS = `id, name, privacy_type, allow_downloads, allow_guest_uploads,
         watermark_url, share_slug, anonymous_slug, sort_strategy, theme,
         is_archived, see_previous_photos, cover_photo_id, cover_focal_x,
-        cover_focal_y,
+        cover_focal_y, high_res_default, allow_delete_requests, allow_comments,
         gallery_password_hash IS NOT NULL AS has_gallery_password,
         download_pin_hash     IS NOT NULL AS has_download_pin,
         created_at`;
@@ -66,7 +66,7 @@ export async function GET(
   const folders = await query(
     `SELECT f.id, f.name, f.position, COUNT(p.id)::int AS photo_count
        FROM folders f
-       LEFT JOIN photos p ON p.folder_id = f.id
+       LEFT JOIN photos p ON p.folder_id = f.id AND p.deleted_at IS NULL
       WHERE f.event_id = $1
       GROUP BY f.id
       ORDER BY f.position, f.created_at`,
@@ -75,11 +75,11 @@ export async function GET(
   // Counts for the folder tabs the photo query doesn't cover.
   const [{ unsorted_count: unsortedCount }] = await query<{ unsorted_count: number }>(
     `SELECT COUNT(*)::int AS unsorted_count
-       FROM photos WHERE event_id = $1 AND folder_id IS NULL`,
+       FROM photos WHERE event_id = $1 AND folder_id IS NULL AND deleted_at IS NULL`,
     [id],
   );
   const [{ count: allCount }] = await query<{ count: number }>(
-    `SELECT COUNT(*)::int AS count FROM photos WHERE event_id = $1`,
+    `SELECT COUNT(*)::int AS count FROM photos WHERE event_id = $1 AND deleted_at IS NULL`,
     [id],
   );
 
@@ -88,9 +88,9 @@ export async function GET(
   const [cover] = await query<{ cover_key: string | null }>(
     `SELECT COALESCE(
               (SELECT c.web_key FROM photos c
-                WHERE c.id = $2::uuid AND c.web_key LIKE 'web/%'),
+                WHERE c.id = $2::uuid AND c.web_key LIKE 'web/%' AND c.deleted_at IS NULL),
               (SELECT p.web_key FROM photos p
-                WHERE p.event_id = $1 AND p.web_key LIKE 'web/%'
+                WHERE p.event_id = $1 AND p.web_key LIKE 'web/%' AND p.deleted_at IS NULL
                 ORDER BY p.uploaded_at DESC LIMIT 1)
             ) AS cover_key`,
     [id, event.cover_photo_id ?? null],
@@ -108,7 +108,7 @@ export async function GET(
     `SELECT (COUNT(*) FILTER (WHERE status IN ('pending','processing')))::int AS pending_count,
             (COUNT(*) FILTER (WHERE indexed))::int                           AS indexed_count,
             (COUNT(*) FILTER (WHERE status = 'failed'))::int                 AS failed_count
-       FROM photos WHERE event_id = $1`,
+       FROM photos WHERE event_id = $1 AND deleted_at IS NULL`,
     [id],
   );
 
@@ -179,6 +179,9 @@ export async function PATCH(
             theme               = COALESCE($7,  theme),
             is_archived         = COALESCE($8,  is_archived),
             see_previous_photos = COALESCE($9,  see_previous_photos),
+            high_res_default      = COALESCE($14, high_res_default),
+            allow_delete_requests = COALESCE($15, allow_delete_requests),
+            allow_comments        = COALESCE($16, allow_comments),
             cover_focal_x       = COALESCE($10, cover_focal_x),
             cover_focal_y       = COALESCE($11, cover_focal_y),
             -- Only accept a cover that is actually a photo in THIS event,
@@ -188,7 +191,7 @@ export async function PATCH(
               WHEN $13::uuid IS NULL THEN NULL
               WHEN EXISTS (
                 SELECT 1 FROM photos p
-                 WHERE p.id = $13::uuid AND p.event_id = e.id
+                 WHERE p.id = $13::uuid AND p.event_id = e.id AND p.deleted_at IS NULL
               ) THEN $13::uuid
               ELSE cover_photo_id
             END
@@ -208,6 +211,9 @@ export async function PATCH(
       focalY,
       coverProvided,
       coverPhotoId,
+      bool(body.high_res_default),
+      bool(body.allow_delete_requests),
+      bool(body.allow_comments),
     ],
   );
   if (!event) return NextResponse.json({ error: "not found" }, { status: 404 });

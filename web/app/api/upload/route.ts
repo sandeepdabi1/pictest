@@ -43,8 +43,13 @@ export async function POST(req: NextRequest) {
   }
   // Parallel arrays of relative paths (optional, from directory uploads).
   const paths = form.getAll("paths").map((p) => p.toString());
+  // Parallel arrays of source-file digests and the high-res flag, so this
+  // fallback path records the same ingest metadata as the direct-to-S3 one.
+  const hashes = form.getAll("hashes").map((h) => h.toString());
+  const highRes = form.get("highRes")?.toString() === "true";
 
   const results: { filename: string; photo_id: string }[] = [];
+  let duplicates = 0;
   for (let i = 0; i < files.length; i++) {
     const file = files[i];
     const buf = Buffer.from(await file.arrayBuffer());
@@ -53,12 +58,21 @@ export async function POST(req: NextRequest) {
     // Persist the pristine original (zero-loss); processing happens later.
     await putObject(key, buf);
 
+    const hash = /^[a-f0-9]{64}$/.test(hashes[i] ?? "") ? hashes[i] : null;
     const [photo] = await query<{ id: string }>(
-      `INSERT INTO photos (event_id, original_filename, relative_path, storage_key, status)
-       VALUES ($1, $2, $3, $4, 'pending')
+      `INSERT INTO photos (event_id, original_filename, relative_path, storage_key,
+                           status, content_hash, high_res, bytes)
+       VALUES ($1, $2, $3, $4, 'pending', $5, $6, $7)
+       ON CONFLICT (event_id, content_hash)
+         WHERE content_hash IS NOT NULL AND deleted_at IS NULL
+         DO NOTHING
        RETURNING id`,
-      [eventId, file.name, paths[i] || null, key],
+      [eventId, file.name, paths[i] || null, key, hash, highRes, buf.length],
     );
+    if (!photo) {
+      duplicates++;
+      continue;
+    }
     results.push({ filename: file.name, photo_id: photo.id });
   }
 
@@ -71,5 +85,8 @@ export async function POST(req: NextRequest) {
     }
   });
 
-  return NextResponse.json({ uploaded: results.length, results }, { status: 201 });
+  return NextResponse.json(
+    { uploaded: results.length, duplicates, results },
+    { status: 201 },
+  );
 }

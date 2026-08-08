@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { query } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth";
-import { listPhotos } from "@/lib/gallery-query";
+import { listPhotos, countPhotos, normalizeFaceFilter } from "@/lib/gallery-query";
 import { normalizeSort, DEFAULT_SORT } from "@/lib/gallery";
 
 export const runtime = "nodejs";
@@ -39,13 +39,28 @@ export async function GET(
     DEFAULT_SORT,
   );
 
-  const page = await listPhotos({
+  const sp = req.nextUrl.searchParams;
+  // "deleted" is the trash screen. Anything else resolves to live photos, so a
+  // malformed value can never widen what comes back.
+  const scope = sp.get("scope") === "deleted" ? "deleted" : "live";
+  const filters = {
     eventId: id,
+    folderId: sp.get("folder"),
+    faces: normalizeFaceFilter(sp.get("faces")),
+    favoritesOnly: sp.get("favorites") === "1",
+    scope,
+  } as const;
+
+  const page = await listPhotos({
+    ...filters,
     strategy,
     limit: PAGE,
-    cursor: req.nextUrl.searchParams.get("cursor"),
-    folderId: req.nextUrl.searchParams.get("folder"),
+    cursor: sp.get("cursor"),
   });
 
-  return NextResponse.json({ photos: page.photos, nextCursor: page.nextCursor });
+  // The count is only asked for on a first page — paging doesn't change it, and
+  // it costs a second scan.
+  const total = sp.get("cursor") ? undefined : await countPhotos(filters);
+
+  return NextResponse.json({ photos: page.photos, nextCursor: page.nextCursor, total });
 }

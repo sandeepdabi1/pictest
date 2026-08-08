@@ -125,6 +125,66 @@ export async function markJoined(eventId: string): Promise<Date> {
   return now;
 }
 
+/* ---- anonymous identity -------------------------------------------------- */
+
+/**
+ * A stable, opaque key for a visitor who has no account.
+ *
+ * Guests browse without signing in — that is the product — but favourites,
+ * comments and delete requests all need to know "is this the same person as
+ * before?" so they can be edited, counted once, and rate-limited. This mints a
+ * random id on first use and keeps it in a signed cookie.
+ *
+ * It deliberately identifies a *browser*, not a person: clearing cookies gives
+ * you a new one, and that is the right trade for something no one signs up for.
+ * Signed so it cannot be forged to impersonate another visitor's favourites.
+ *
+ * Route handlers only — Server Components cannot set cookies.
+ */
+const GUEST_KEY_COOKIE = "wsp_guest";
+const GUEST_KEY_TTL = 60 * 60 * 24 * 365;
+
+export async function guestKey(): Promise<string> {
+  const jar = await cookies();
+  const existing = jar.get(GUEST_KEY_COOKIE)?.value;
+  if (existing) {
+    try {
+      const { payload } = await jwtVerify(existing, secret);
+      if (typeof payload.gk === "string") return payload.gk;
+    } catch {
+      // Forged or expired — fall through and mint a fresh one.
+    }
+  }
+
+  const gk = crypto.randomUUID();
+  const token = await new SignJWT({ gk })
+    .setProtectedHeader({ alg: "HS256" })
+    .setIssuedAt()
+    .setExpirationTime(`${GUEST_KEY_TTL}s`)
+    .sign(secret);
+  jar.set(GUEST_KEY_COOKIE, token, {
+    httpOnly: true,
+    sameSite: "lax",
+    secure: process.env.NODE_ENV === "production",
+    path: "/",
+    maxAge: GUEST_KEY_TTL,
+  });
+  return gk;
+}
+
+/** Read-only variant for Server Components, which cannot mint one. */
+export async function readGuestKey(): Promise<string | null> {
+  const jar = await cookies();
+  const token = jar.get(GUEST_KEY_COOKIE)?.value;
+  if (!token) return null;
+  try {
+    const { payload } = await jwtVerify(token, secret);
+    return typeof payload.gk === "string" ? payload.gk : null;
+  } catch {
+    return null;
+  }
+}
+
 /* ---- PIN helpers --------------------------------------------------------- */
 
 /** Exactly four digits — the format the download gate accepts. */

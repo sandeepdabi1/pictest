@@ -35,6 +35,11 @@ export async function matchSelfie(
     JOIN photos p ON p.id = f.photo_id
     WHERE f.event_id = $2
       AND (f.embedding <=> $1::vector) <= $3
+      -- A trashed photo must not come back through selfie search. The faces
+      -- rows survive soft delete (they are only cascaded on a hard purge), so
+      -- without this the photo a guest asked to have removed is exactly the
+      -- one their next selfie hands straight back to them.
+      AND p.deleted_at IS NULL
     ORDER BY p.id, distance ASC
     `,
     [vec, eventId, MAX_DISTANCE],

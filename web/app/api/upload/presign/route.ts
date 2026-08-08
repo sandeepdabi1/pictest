@@ -50,14 +50,53 @@ export async function POST(req: NextRequest) {
     );
   }
 
+  // Duplicate detection happens HERE, before a byte moves. The browser hashes
+  // each source file and sends the digest with the presign request; anything we
+  // already hold gets no URL and is never uploaded. Doing it later — at process
+  // time, where the server does see the bytes — would mean paying the upload
+  // and the storage first and only then noticing, which is exactly the bill
+  // this is meant to avoid. Re-dragging a 400-photo folder becomes one cheap
+  // round trip.
+  const hashes = files
+    .map((f: { hash?: string }) => (typeof f?.hash === "string" ? f.hash : null))
+    .filter((h: string | null): h is string => !!h && /^[a-f0-9]{64}$/.test(h));
+
+  const known = new Set<string>();
+  if (hashes.length > 0) {
+    const rows = await query<{ content_hash: string }>(
+      // Scoped to this event and to live rows, matching the partial unique
+      // index: the same frame legitimately belongs to two weddings, and a
+      // trashed photo should not block re-uploading the file.
+      `SELECT DISTINCT content_hash FROM photos
+        WHERE event_id = $1 AND deleted_at IS NULL AND content_hash = ANY($2::text[])`,
+      [eventId, hashes],
+    );
+    rows.forEach((r) => known.add(r.content_hash));
+  }
+
+  // A batch can also contain the same file twice (nested folders, or a copy
+  // sitting alongside the original). Collapse those to one upload too.
+  const seenInBatch = new Set<string>();
+
   const uploads = await Promise.all(
-    files.map(async (f: { name?: string }) => {
+    files.map(async (f: { name?: string; hash?: string }) => {
       const name = (f?.name ?? "file").toString();
+      const hash = typeof f?.hash === "string" ? f.hash : null;
+
+      if (hash && (known.has(hash) || seenInBatch.has(hash))) {
+        return { name, hash, duplicate: true as const };
+      }
+      if (hash) seenInBatch.add(hash);
+
       const key = makeKey(eventId, name); // always under "<eventId>/", verified on complete
       const url = await presignUpload(key);
-      return { name, key, url };
+      return { name, key, url, hash, duplicate: false as const };
     }),
   );
 
-  return NextResponse.json({ direct: true, uploads });
+  return NextResponse.json({
+    direct: true,
+    uploads,
+    skipped: uploads.filter((u) => u.duplicate).length,
+  });
 }

@@ -8,7 +8,8 @@
     "start": "next start",
     "lint": "next lint",
     "check-s3": "node --env-file=.env.local scripts/check-s3.mjs",
-    "migrate-b2": "node --env-file=.env.local scripts/migrate-s3-to-b2.mjs"
+    "migrate-b2": "node --env-file=.env.local scripts/migrate-s3-to-b2.mjs",
+    "backfill-exif": "node --env-file=.env.local scripts/backfill-captured-at.mjs"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1075.0",

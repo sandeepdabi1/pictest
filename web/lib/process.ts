@@ -71,7 +71,7 @@ async function claimNextPending(eventId: string): Promise<PendingPhoto | null> {
   const rows = await query<PendingPhoto>(
     `WITH next AS (
        SELECT id FROM photos
-        WHERE event_id = $1 AND status = 'pending'
+        WHERE event_id = $1 AND status = 'pending' AND deleted_at IS NULL
         ORDER BY uploaded_at
         FOR UPDATE SKIP LOCKED
         LIMIT 1
@@ -107,9 +107,13 @@ async function processOne(photo: PendingPhoto): Promise<void> {
     await query(
       `UPDATE photos
           SET status = 'ready', indexed = $2, error = NULL,
-              web_key = storage_key
+              web_key = storage_key,
+              face_count = $3,
+              -- Video carries no EXIF worth reading, but marking it scanned
+              -- keeps it out of the backfill's queue forever.
+              exif_scanned_at = now()
         WHERE id = $1`,
-      [photo.id, faces.length > 0],
+      [photo.id, faces.length > 0, faces.length],
     );
     // Replace face rows so a retried video doesn't accumulate duplicates.
     await query(`DELETE FROM faces WHERE photo_id = $1`, [photo.id]);
@@ -136,6 +140,11 @@ async function processOne(photo: PendingPhoto): Promise<void> {
   // any re-encode: makeWebVersion() drops EXIF, so this is the only point the
   // tag is still there. Null (no EXIF) is normal — CAPTURED_AT_* sorting falls
   // back to uploaded_at.
+  //
+  // The client now splices the original APP1 block back into the compressed
+  // copy (lib/compress.ts), so this finds a timestamp on the default upload
+  // path too — before that fix it only ever succeeded for "Original quality"
+  // uploads, which quietly reduced CAPTURED_AT_* sorting to upload order.
   const capturedAt = await readCapturedAt(original);
 
   // Web copy (compressed + watermarked) — best-effort; on failure we fall back to
@@ -173,9 +182,17 @@ async function processOne(photo: PendingPhoto): Promise<void> {
         SET status = 'ready', indexed = $2, error = NULL,
             web_key = COALESCE($3, storage_key),
             width = $4, height = $5,
-            captured_at = $6
+            captured_at = $6,
+            -- Denormalised here rather than by trigger: this is the one place
+            -- face rows are written, so the count cannot drift from them.
+            face_count = $7,
+            bytes = COALESCE(bytes, $8),
+            -- Stamped whatever the outcome, so "checked, no EXIF" is
+            -- distinguishable from "never checked" (the backfill's cursor).
+            exif_scanned_at = now()
       WHERE id = $1`,
-    [photo.id, indexed, webKey, width, height, capturedAt],
+    [photo.id, indexed, webKey, width, height, capturedAt,
+     indexed ? faces.length : 0, original.length],
   );
 
   if (indexed) {

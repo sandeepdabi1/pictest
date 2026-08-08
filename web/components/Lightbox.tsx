@@ -23,6 +23,7 @@ export default function Lightbox({
   onIndex,
   allowDownloads = false,
   onDownloadBlocked,
+  footer,
 }: {
   items: LightboxItem[];
   index: number;
@@ -34,6 +35,12 @@ export default function Lightbox({
    * guest gets the PIN prompt instead of a 428 they can't act on.
    */
   onDownloadBlocked?: () => void;
+  /**
+   * Rendered under the image — the guest gallery puts favourite/comment/report
+   * here. A slot rather than props so the lightbox stays a viewer and doesn't
+   * grow a dependency on the engagement API.
+   */
+  footer?: (item: LightboxItem) => React.ReactNode;
 }) {
   const count = items.length;
   const prev = useCallback(() => onIndex((index - 1 + count) % count), [index, count, onIndex]);
@@ -139,6 +146,15 @@ export default function Lightbox({
           </button>
         )}
       </div>
+
+      {footer && (
+        <div
+          className="mx-auto w-full max-w-3xl px-4 pb-5"
+          onClick={(e) => e.stopPropagation()}
+        >
+          {footer(item)}
+        </div>
+      )}
     </div>
   );
 }

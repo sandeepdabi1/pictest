@@ -28,14 +28,14 @@ export async function GET(req: NextRequest) {
             -- CDN, whereas originals stay behind the auth-gated /api/file.
             COALESCE(
               (SELECT c.web_key FROM photos c
-                WHERE c.id = e.cover_photo_id AND c.web_key LIKE 'web/%'),
+                WHERE c.id = e.cover_photo_id AND c.web_key LIKE 'web/%' AND c.deleted_at IS NULL),
               (SELECT p2.web_key FROM photos p2
-                WHERE p2.event_id = e.id AND p2.web_key LIKE 'web/%'
+                WHERE p2.event_id = e.id AND p2.web_key LIKE 'web/%' AND p2.deleted_at IS NULL
                 ORDER BY p2.uploaded_at DESC
                 LIMIT 1)
             ) AS cover_key
        FROM events e
-       LEFT JOIN photos p ON p.event_id = e.id
+       LEFT JOIN photos p ON p.event_id = e.id AND p.deleted_at IS NULL
       WHERE e.photographer_id = $1 AND e.is_archived = $2
       GROUP BY e.id
       ORDER BY e.created_at DESC`,

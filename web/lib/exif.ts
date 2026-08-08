@@ -11,6 +11,7 @@
  * why the fallback chain matters more than any single tag.
  */
 import sharp from "sharp";
+import { findExifApp1, tiffFromApp1, exifRegionComplete } from "./jpeg";
 
 // EXIF tag ids we care about.
 const TAG_DATETIME = 0x0132; // IFD0: file modification time (weakest signal)
@@ -111,13 +112,67 @@ function parseExifDate(value: string, offset: string | null): Date | null {
  * yield null — callers fall back to uploaded_at.
  */
 export async function readCapturedAt(original: Buffer): Promise<Date | null> {
-  try {
-    const { exif } = await sharp(original, { failOn: "none" }).metadata();
-    if (!exif || exif.length < 8) return null;
+  return (await readCapturedAtDetailed(original)).capturedAt;
+}
 
-    // sharp hands back the APP1 payload, which may or may not still carry the
-    // "Exif\0\0" introducer before the TIFF header.
-    const tiff = exif.subarray(exif.subarray(0, 6).toString("latin1") === "Exif\0\0" ? 6 : 0);
+/**
+ * Capture time plus whether the answer is trustworthy.
+ *
+ * `found`         — a real timestamp.
+ * `none`          — the file definitively carries no usable capture time.
+ * `indeterminate` — we were handed too little of the file to say.
+ *
+ * The third case only arises for partial downloads (see the backfill script),
+ * and exists because collapsing it into `none` is how a backfill quietly
+ * records "no capture time" for exactly the DSLR files the feature is for.
+ */
+export type ExifVerdict = {
+  capturedAt: Date | null;
+  status: "found" | "none" | "indeterminate";
+};
+
+export async function readCapturedAtDetailed(bytes: Buffer): Promise<ExifVerdict> {
+  // Preferred path: pull the APP1 block straight out of the JPEG marker chain.
+  // libvips (via sharp) refuses a JPEG it cannot read as far as the start-of-scan
+  // marker, which sits far beyond the metadata — so on a truncated file sharp
+  // throws where a plain marker walk succeeds. Measured on a real camera frame:
+  // sharp failed at every prefix below ~30KB even though the EXIF block ended
+  // at byte 30,270; this path answered from an 8KB prefix.
+  const app1 = findExifApp1(new Uint8Array(bytes));
+  if (app1) {
+    const tiff = tiffFromApp1(app1);
+    if (tiff) {
+      const parsed = parseTiff(Buffer.from(tiff));
+      if (parsed) return { capturedAt: parsed, status: "found" };
+      return { capturedAt: null, status: "none" }; // EXIF present, no usable date
+    }
+  }
+
+  // No EXIF found. Was the header complete enough for that to be the truth?
+  const complete = exifRegionComplete(new Uint8Array(bytes));
+
+  // Non-JPEG (PNG/TIFF/HEIC) never matches the marker walk, so fall back to
+  // sharp, which understands those containers.
+  try {
+    const { exif } = await sharp(bytes, { failOn: "none" }).metadata();
+    if (exif && exif.length >= 8) {
+      const payload = exif.subarray(
+        exif.subarray(0, 6).toString("latin1") === "Exif\0\0" ? 6 : 0,
+      );
+      const parsed = parseTiff(payload);
+      if (parsed) return { capturedAt: parsed, status: "found" };
+    }
+    return { capturedAt: null, status: "none" };
+  } catch {
+    // sharp couldn't decode. If the marker walk had already seen the whole
+    // header, "no EXIF" is a real answer; otherwise we simply don't know.
+    return { capturedAt: null, status: complete ? "none" : "indeterminate" };
+  }
+}
+
+/** Walk a TIFF/EXIF block for the best available capture timestamp. */
+function parseTiff(tiff: Buffer): Date | null {
+  try {
     if (tiff.length < 8) return null;
 
     const order = tiff.subarray(0, 2).toString("latin1");

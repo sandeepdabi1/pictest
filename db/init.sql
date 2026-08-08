@@ -51,6 +51,10 @@ CREATE TABLE IF NOT EXISTS events (
     cover_photo_id      UUID,
     cover_focal_x       REAL    NOT NULL DEFAULT 0.5,
     cover_focal_y       REAL    NOT NULL DEFAULT 0.5,
+    -- Per-event guest capabilities (migration 010).
+    high_res_default      BOOLEAN NOT NULL DEFAULT false,
+    allow_delete_requests BOOLEAN NOT NULL DEFAULT true,
+    allow_comments        BOOLEAN NOT NULL DEFAULT false,
     created_at      TIMESTAMPTZ  NOT NULL DEFAULT now()
 );
 -- Partial: most events have no anonymous link, and NULLs must not collide.
@@ -97,6 +101,16 @@ CREATE TABLE IF NOT EXISTS photos (
     -- screenshots, forwards and most video; every read path COALESCEs to
     -- uploaded_at, which also keeps the sort key NOT NULL for keyset paging.
     captured_at        TIMESTAMPTZ,
+    -- Lifecycle + ingest metadata + engagement counters (migration 010).
+    deleted_at         TIMESTAMPTZ,
+    deleted_by         UUID,
+    delete_reason      TEXT,               -- 'owner' | 'guest_request' | 'duplicate'
+    content_hash       TEXT,               -- SHA-256 of the source file, from the browser
+    bytes              BIGINT,
+    high_res           BOOLEAN NOT NULL DEFAULT false,
+    exif_scanned_at    TIMESTAMPTZ,        -- backfill resume cursor
+    face_count         INT NOT NULL DEFAULT 0,
+    favorite_count     INT NOT NULL DEFAULT 0,
     uploaded_at        TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS idx_photos_event ON photos(event_id);
@@ -118,6 +132,51 @@ CREATE INDEX IF NOT EXISTS idx_photos_event_captured
     ON photos(event_id, (COALESCE(captured_at, uploaded_at)) DESC, id DESC);
 CREATE INDEX IF NOT EXISTS idx_photos_event_name
     ON photos(event_id, original_filename ASC, id ASC);
+
+-- /api/file resolves originals by storage_key on every protected fetch.
+CREATE INDEX IF NOT EXISTS idx_photos_storage_key ON photos(storage_key);
+-- Duplicate detection, scoped per event and to live rows.
+CREATE UNIQUE INDEX IF NOT EXISTS uq_photos_event_content_hash
+    ON photos(event_id, content_hash)
+    WHERE content_hash IS NOT NULL AND deleted_at IS NULL;
+CREATE INDEX IF NOT EXISTS idx_photos_trash
+    ON photos(event_id, deleted_at DESC) WHERE deleted_at IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_photos_exif_unscanned
+    ON photos(id) WHERE exif_scanned_at IS NULL;
+
+-- Guest-initiated removal requests; approving routes into the soft delete above.
+CREATE TABLE IF NOT EXISTS photo_delete_requests (
+    id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    photo_id        UUID NOT NULL REFERENCES photos(id) ON DELETE CASCADE,
+    event_id        UUID NOT NULL REFERENCES events(id) ON DELETE CASCADE,
+    requested_by    UUID,
+    requester_key   TEXT NOT NULL,          -- signed anonymous guest key
+    requester_label TEXT,
+    reason          TEXT,
+    status          TEXT NOT NULL DEFAULT 'pending', -- pending|approved|rejected
+    resolved_at     TIMESTAMPTZ,
+    resolved_by     UUID,
+    created_at      TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_delete_request_open
+    ON photo_delete_requests(photo_id, requester_key) WHERE status = 'pending';
+CREATE INDEX IF NOT EXISTS idx_delete_requests_event
+    ON photo_delete_requests(event_id, status, created_at DESC);
+
+-- Comment threads. Separate from user_selections.comment, which is
+-- UNIQUE(user_id, photo_id) and so holds only one note per person per photo.
+CREATE TABLE IF NOT EXISTS photo_comments (
+    id           UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    photo_id     UUID NOT NULL REFERENCES photos(id) ON DELETE CASCADE,
+    event_id     UUID NOT NULL REFERENCES events(id) ON DELETE CASCADE,
+    author_id    UUID,
+    author_label TEXT NOT NULL,
+    body         TEXT NOT NULL,
+    is_hidden    BOOLEAN NOT NULL DEFAULT false,
+    created_at   TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_comments_photo ON photo_comments(photo_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_comments_event ON photo_comments(event_id, created_at DESC);
 
 -- Faces (vector store) ------------------------------------------------------
 -- One row per detected face. 512-d embedding from InsightFace buffalo_l.
@@ -142,9 +201,18 @@ CREATE TABLE IF NOT EXISTS user_selections (
     photo_id    UUID NOT NULL REFERENCES photos(id) ON DELETE CASCADE,
     is_favorite BOOLEAN NOT NULL DEFAULT false,
     comment     TEXT,
+    -- Denormalised event, plus the signed key that identifies a guest with no
+    -- account, so anonymous favourites are editable and counted once.
+    event_id    UUID,
+    guest_key   TEXT,
+    updated_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
     created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
     UNIQUE (user_id, photo_id)
 );
+CREATE INDEX IF NOT EXISTS idx_selections_event
+    ON user_selections(event_id, is_favorite) WHERE is_favorite = true;
+CREATE INDEX IF NOT EXISTS idx_selections_photo
+    ON user_selections(photo_id) WHERE is_favorite = true;
 
 -- One-time login codes + rate limiting (see migrations/004) ----------------
 CREATE TABLE IF NOT EXISTS otp_codes (

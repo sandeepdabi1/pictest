@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import PhotoGrid, { type GridPhoto } from "@/components/PhotoGrid";
 import Lightbox from "@/components/Lightbox";
 import DownloadPinGate from "@/components/DownloadPinGate";
+import PhotoEngage from "@/components/PhotoEngage";
 import type { ThemeName } from "@/lib/gallery";
 
 /**
@@ -23,6 +24,7 @@ export default function GuestGalleryView({
   allowDownloads,
   needsDownloadPin,
   pinJoinTime = false,
+  allowDeleteRequests = false,
 }: {
   slug: string;
   theme: ThemeName;
@@ -33,6 +35,7 @@ export default function GuestGalleryView({
   needsDownloadPin: boolean;
   /** Event has "see previous photos" off — this guest's arrival must be pinned. */
   pinJoinTime?: boolean;
+  allowDeleteRequests?: boolean;
 }) {
   const [photos, setPhotos] = useState<GridPhoto[]>(initialPhotos);
   const [cursor, setCursor] = useState<string | null>(initialCursor);
@@ -121,6 +124,13 @@ export default function GuestGalleryView({
           // Only intercept while the PIN is genuinely outstanding — once it's
           // cleared the download link behaves normally again.
           onDownloadBlocked={pinOwed ? () => setPinOpen(true) : undefined}
+          footer={(item) => (
+            <PhotoEngage
+              slug={slug}
+              photoId={item.id}
+              allowDeleteRequests={allowDeleteRequests}
+            />
+          )}
         />
       )}
 

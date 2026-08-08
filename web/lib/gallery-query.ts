@@ -87,9 +87,25 @@ export type GalleryPhoto = {
   is_guest_upload: boolean;
   captured_at: string | null;
   uploaded_at: string;
+  face_count: number;
+  favorite_count: number;
+  high_res: boolean;
+  deleted_at: string | null;
+  delete_reason: string | null;
   /** The value this row sorted on — the client hands it back as the cursor. */
   sort_value: string;
 };
+
+/**
+ * Which faces filter a gallery is showing.
+ * "group" is >1 face — the shots worth printing large; "none" surfaces the
+ * detail and scenery frames, which is what a photographer culls first.
+ */
+export type FaceFilter = "any" | "group" | "solo" | "none";
+
+export function normalizeFaceFilter(value: unknown): FaceFilter {
+  return value === "group" || value === "solo" || value === "none" ? value : "any";
+}
 
 export type PhotoPage = {
   photos: GalleryPhoto[];
@@ -108,7 +124,72 @@ export type ListPhotosOptions = {
   readyOnly?: boolean;
   /** "See previous photos" off — only frames uploaded at/after this instant. */
   uploadedSince?: Date | null;
+  /** How many faces the photo must contain. Default "any". */
+  faces?: FaceFilter;
+  /** Only photos somebody starred. */
+  favoritesOnly?: boolean;
+  /**
+   * Which side of the trash to read. "live" (default) is what every guest and
+   * gallery view wants; "deleted" is the trash screen; "all" exists only for
+   * the owner's own bookkeeping.
+   */
+  scope?: "live" | "deleted" | "all";
 };
+
+/**
+ * The WHERE fragments shared by listPhotos and countPhotos.
+ *
+ * Extracted so the two cannot drift: a filter applied to the list but not the
+ * count produces a gallery that says "60 of 47" and paginates past its own end.
+ * `next` returns the index of the parameter just pushed.
+ */
+function buildFilters(
+  opts: Pick<
+    ListPhotosOptions,
+    "eventId" | "folderId" | "readyOnly" | "uploadedSince" | "faces" | "favoritesOnly" | "scope"
+  >,
+  params: unknown[],
+  col: (name: string) => string,
+): string[] {
+  const where: string[] = [`${col("event_id")} = $1`];
+  const push = (v: unknown) => params.push(v);
+
+  // Soft delete. Defaulting to "live" is deliberate: a caller that forgets to
+  // pass a scope gets the safe answer rather than leaking trashed photos.
+  const scope = opts.scope ?? "live";
+  if (scope === "live") where.push(`${col("deleted_at")} IS NULL`);
+  else if (scope === "deleted") where.push(`${col("deleted_at")} IS NOT NULL`);
+
+  if (opts.folderId === "unsorted") {
+    where.push(`${col("folder_id")} IS NULL`);
+  } else if (opts.folderId) {
+    push(opts.folderId);
+    where.push(`${col("folder_id")} = $${params.length}`);
+  }
+
+  if (opts.readyOnly) where.push(`${col("status")} = 'ready'`);
+
+  if (opts.uploadedSince) {
+    push(opts.uploadedSince);
+    where.push(`${col("uploaded_at")} >= $${params.length}`);
+  }
+
+  switch (opts.faces) {
+    case "group":
+      where.push(`${col("face_count")} > 1`);
+      break;
+    case "solo":
+      where.push(`${col("face_count")} = 1`);
+      break;
+    case "none":
+      where.push(`${col("face_count")} = 0`);
+      break;
+  }
+
+  if (opts.favoritesOnly) where.push(`${col("favorite_count")} > 0`);
+
+  return where;
+}
 
 /**
  * One page of an event's photos under a given sort strategy.
@@ -124,21 +205,7 @@ export async function listPhotos(opts: ListPhotosOptions): Promise<PhotoPage> {
   const limit = Math.min(Math.max(1, Math.trunc(opts.limit)), 300);
 
   const params: unknown[] = [opts.eventId];
-  const where: string[] = ["p.event_id = $1"];
-
-  if (opts.folderId === "unsorted") {
-    where.push("p.folder_id IS NULL");
-  } else if (opts.folderId) {
-    params.push(opts.folderId);
-    where.push(`p.folder_id = $${params.length}`);
-  }
-
-  if (opts.readyOnly) where.push("p.status = 'ready'");
-
-  if (opts.uploadedSince) {
-    params.push(opts.uploadedSince);
-    where.push(`p.uploaded_at >= $${params.length}`);
-  }
+  const where = buildFilters(opts, params, (c) => `p.${c}`);
 
   const cursor = decodeCursor(opts.cursor);
   if (cursor) {
@@ -161,7 +228,16 @@ export async function listPhotos(opts: ListPhotosOptions): Promise<PhotoPage> {
             p.width, p.height, p.folder_id, p.status, p.indexed, p.error,
             p.uploaded_by IS NOT NULL AS is_guest_upload,
             p.captured_at, p.uploaded_at,
-            ${expr} AS sort_value
+            p.face_count, p.favorite_count, p.high_res,
+            p.deleted_at, p.delete_reason,
+            -- ::text, not the native type. A timestamptz comes back to node as
+            -- a Date, and Date.toISOString() emits milliseconds while Postgres
+            -- stores microseconds — so a cursor built from it is rounded down.
+            -- Ascending, that re-includes the row it was minted from (duplicates
+            -- across pages); descending, it skips every row sharing that
+            -- millisecond (silent data loss). Postgres's own text rendering
+            -- round-trips through ::timestamptz exactly.
+            ${expr}::text AS sort_value
        FROM photos p
       WHERE ${where.join(" AND ")}
       ORDER BY ${expr} ${dir}, p.id ${dir}
@@ -178,28 +254,50 @@ export async function listPhotos(opts: ListPhotosOptions): Promise<PhotoPage> {
   };
 }
 
-/** Total photo count for an event, honouring the same folder/visibility filters. */
+/** Total photo count for an event, honouring exactly the same filters as the list. */
 export async function countPhotos(
-  opts: Pick<ListPhotosOptions, "eventId" | "folderId" | "readyOnly" | "uploadedSince">,
+  opts: Pick<
+    ListPhotosOptions,
+    "eventId" | "folderId" | "readyOnly" | "uploadedSince" | "faces" | "favoritesOnly" | "scope"
+  >,
 ): Promise<number> {
   const params: unknown[] = [opts.eventId];
-  const where: string[] = ["event_id = $1"];
-
-  if (opts.folderId === "unsorted") {
-    where.push("folder_id IS NULL");
-  } else if (opts.folderId) {
-    params.push(opts.folderId);
-    where.push(`folder_id = $${params.length}`);
-  }
-  if (opts.readyOnly) where.push("status = 'ready'");
-  if (opts.uploadedSince) {
-    params.push(opts.uploadedSince);
-    where.push(`uploaded_at >= $${params.length}`);
-  }
+  const where = buildFilters(opts, params, (c) => c);
 
   const [row] = await query<{ count: number }>(
     `SELECT COUNT(*)::int AS count FROM photos WHERE ${where.join(" AND ")}`,
     params,
   );
   return row?.count ?? 0;
+}
+
+/**
+ * Every photo id matching a filter set — the server side of "select all".
+ *
+ * A keyset-paginated gallery only ever holds one page in the browser, so
+ * "select all 3,000" cannot mean "the ids you have". The client sends the same
+ * filter parameters the list was built from and the server resolves them to
+ * ids, which keeps the two definitions of "all" from ever disagreeing.
+ *
+ * Capped: a bulk action over an unbounded set is a way to lock a table by
+ * accident. The caller is told when the cap bit so it can say so.
+ */
+export async function idsMatching(
+  opts: Pick<
+    ListPhotosOptions,
+    "eventId" | "folderId" | "readyOnly" | "uploadedSince" | "faces" | "favoritesOnly" | "scope"
+  >,
+  cap = 5000,
+): Promise<{ ids: string[]; capped: boolean }> {
+  const params: unknown[] = [opts.eventId];
+  const where = buildFilters(opts, params, (c) => c);
+  params.push(cap + 1);
+
+  const rows = await query<{ id: string }>(
+    `SELECT id FROM photos WHERE ${where.join(" AND ")}
+      ORDER BY uploaded_at DESC, id DESC
+      LIMIT $${params.length}`,
+    params,
+  );
+  return { ids: rows.slice(0, cap).map((r) => r.id), capped: rows.length > cap };
 }

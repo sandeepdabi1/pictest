@@ -24,6 +24,8 @@ export type GuestEvent = {
   see_previous_photos: boolean;
   has_gallery_password: boolean;
   has_download_pin: boolean;
+  allow_delete_requests: boolean;
+  allow_comments: boolean;
   cover_photo_id: string | null;
   cover_focal_x: number;
   cover_focal_y: number;
@@ -51,7 +53,7 @@ export async function resolveGuestEvent(slug: string): Promise<GuestEvent | null
   const [row] = await query<Row>(
     `SELECT id, name, allow_downloads, allow_guest_uploads, privacy_type,
             share_slug, anonymous_slug, see_previous_photos,
-            sort_strategy, theme,
+            sort_strategy, theme, allow_delete_requests, allow_comments,
             cover_photo_id, cover_focal_x, cover_focal_y,
             gallery_password_hash IS NOT NULL AS has_gallery_password,
             download_pin_hash     IS NOT NULL AS has_download_pin
@@ -96,6 +98,8 @@ export type GuestPhoto = {
   width: number | null;
   height: number | null;
   captured_at: string | null;
+  face_count: number;
+  favorite_count: number;
 };
 
 export function toGuestPhoto(p: GalleryPhoto): GuestPhoto {
@@ -107,6 +111,8 @@ export function toGuestPhoto(p: GalleryPhoto): GuestPhoto {
     width: p.width,
     height: p.height,
     captured_at: p.captured_at,
+    face_count: p.face_count,
+    favorite_count: p.favorite_count,
   };
 }
 

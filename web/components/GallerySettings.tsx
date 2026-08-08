@@ -12,6 +12,7 @@ import {
   Check,
   Copy,
   RefreshCw,
+  MessageCircle,
 } from "lucide-react";
 import { GALLERY_THEMES, type ThemeName } from "@/lib/gallery";
 import CoverFocal from "@/components/CoverFocal";
@@ -25,6 +26,9 @@ export type GallerySettingsState = {
   anonymous_slug: string | null;
   cover_focal_x: number;
   cover_focal_y: number;
+  high_res_default: boolean;
+  allow_delete_requests: boolean;
+  allow_comments: boolean;
 };
 
 /**
@@ -377,6 +381,80 @@ export default function GallerySettings({
             Guests can browse freely but need this PIN to download. Separate from
             the gallery password on purpose.
           </p>
+        </section>
+
+        {/* ---- What guests can do ----------------------------------------- */}
+        <section className="space-y-4 border-t border-line pt-6">
+          <h3 className="flex items-center gap-2 text-sm font-semibold">
+            <MessageCircle className="h-4 w-4 text-mark" />
+            What guests can do
+          </h3>
+
+          <label className="flex cursor-pointer items-start gap-3">
+            <input
+              type="checkbox"
+              checked={state.allow_comments}
+              onChange={async (e) => {
+                const next = e.target.checked;
+                onChange({ allow_comments: next });
+                if (!(await patchEvent({ allow_comments: next }, "cmt"))) {
+                  onChange({ allow_comments: !next });
+                }
+              }}
+              className="mt-1 h-4 w-4 accent-mark"
+            />
+            <span className="text-sm">
+              <span className="font-medium">Let guests comment on photos</span>
+              <span className="mt-0.5 block text-xs leading-relaxed text-muted">
+                Comments appear under the photo in the viewer. Off by default —
+                turn it on for family galleries, leave it off for client proofs.
+              </span>
+            </span>
+          </label>
+
+          <label className="flex cursor-pointer items-start gap-3">
+            <input
+              type="checkbox"
+              checked={state.allow_delete_requests}
+              onChange={async (e) => {
+                const next = e.target.checked;
+                onChange({ allow_delete_requests: next });
+                if (!(await patchEvent({ allow_delete_requests: next }, "dr"))) {
+                  onChange({ allow_delete_requests: !next });
+                }
+              }}
+              className="mt-1 h-4 w-4 accent-mark"
+            />
+            <span className="text-sm">
+              <span className="font-medium">Let guests ask for a photo to be removed</span>
+              <span className="mt-0.5 block text-xs leading-relaxed text-muted">
+                Nothing is deleted without you. Requests arrive in a queue on the
+                event page for you to approve or decline.
+              </span>
+            </span>
+          </label>
+
+          <label className="flex cursor-pointer items-start gap-3">
+            <input
+              type="checkbox"
+              checked={state.high_res_default}
+              onChange={async (e) => {
+                const next = e.target.checked;
+                onChange({ high_res_default: next });
+                if (!(await patchEvent({ high_res_default: next }, "hr"))) {
+                  onChange({ high_res_default: !next });
+                }
+              }}
+              className="mt-1 h-4 w-4 accent-mark"
+            />
+            <span className="text-sm">
+              <span className="font-medium">Upload at original quality by default</span>
+              <span className="mt-0.5 block text-xs leading-relaxed text-muted">
+                Skips the browser-side resize for this event. Slower uploads and
+                far more storage, but the file you shot is the file that's kept.
+              </span>
+            </span>
+          </label>
         </section>
 
         {/* ---- Archive ---------------------------------------------------- */}

@@ -18,6 +18,9 @@ import {
   Pencil,
   Trash2,
   FolderInput,
+  Users,
+  Star,
+  Inbox,
 } from "lucide-react";
 import ShareModal from "@/components/ShareModal";
 import FolderTransfer from "@/components/FolderTransfer";
@@ -25,8 +28,11 @@ import UnlockDownloads from "@/components/UnlockDownloads";
 import Lightbox from "@/components/Lightbox";
 import PhotoGrid, { type GridPhoto } from "@/components/PhotoGrid";
 import SortMenu from "@/components/SortMenu";
+import BulkBar from "@/components/BulkBar";
+import RemovalRequests from "@/components/RemovalRequests";
 import GallerySettings, { type GallerySettingsState } from "@/components/GallerySettings";
 import { compressImage } from "@/lib/compress";
+import { hashFile } from "@/lib/hash";
 import { type SortStrategy } from "@/lib/gallery";
 
 interface Photo extends GridPhoto {
@@ -85,9 +91,20 @@ export default function EventPage({ params }: { params: Promise<{ id: string }> 
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [openId, setOpenId] = useState<string | null>(null);
   const [loadingMore, setLoadingMore] = useState(false);
+  // "live" is the gallery, "deleted" is the trash. A separate view rather than
+  // a filter, because the actions available in each are entirely different.
+  const [scope, setScope] = useState<"live" | "deleted">("live");
+  const [faces, setFaces] = useState<"any" | "group" | "solo" | "none">("any");
+  const [favoritesOnly, setFavoritesOnly] = useState(false);
+  // True when the selection means "everything matching the current filter",
+  // which the server resolves — not the ids the browser happens to hold.
+  const [allMatching, setAllMatching] = useState(false);
+  const [bulkBusy, setBulkBusy] = useState(false);
+  const [requests, setRequests] = useState<{ pending: number }>({ pending: 0 });
   const fileRef = useRef<HTMLInputElement>(null);
   const dirRef = useRef<HTMLInputElement>(null);
   const inFlight = useRef(false);
+  const seededHighRes = useRef(false);
 
   /** Folder id in the shape the API wants: omitted for "all". */
   const folderParam = activeFolder === "all" ? null : activeFolder;
@@ -99,8 +116,41 @@ export default function EventPage({ params }: { params: Promise<{ id: string }> 
     if (folderParam) params.set("folder", folderParam);
     const res = await fetch(`/api/events/${id}?${params}`);
     if (!res.ok) return;
-    setData(await res.json());
-  }, [id, sortOverride, folderParam]);
+    const json: EventData = await res.json();
+
+    // The event route always returns the live first page. When a filter or the
+    // trash is showing, replace that page with the filtered one so the grid and
+    // the counts agree.
+    if (scope !== "live" || faces !== "any" || favoritesOnly) {
+      const fp = new URLSearchParams({ sort: json.sort, scope });
+      if (folderParam) fp.set("folder", folderParam);
+      if (faces !== "any") fp.set("faces", faces);
+      if (favoritesOnly) fp.set("favorites", "1");
+      const r2 = await fetch(`/api/events/${id}/photos?${fp}`);
+      if (r2.ok) {
+        const j2 = await r2.json();
+        json.photos = j2.photos ?? [];
+        json.nextCursor = j2.nextCursor ?? null;
+        json.total = j2.total ?? json.total;
+      }
+    }
+    setData(json);
+    // Seed the "Original quality" box from the event's own default. Guarded by
+    // seededHighRes so it only happens once — otherwise every poll while photos
+    // process would yank the box back from under the photographer's finger.
+    if (!seededHighRes.current) {
+      seededHighRes.current = true;
+      setOriginalQuality(Boolean(json.event.high_res_default));
+    }
+  }, [id, sortOverride, folderParam, scope, faces, favoritesOnly]);
+
+  /** Pending removal requests — a badge, so the queue isn't invisible. */
+  useEffect(() => {
+    fetch(`/api/events/${id}/delete-requests?status=pending`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((j) => j && setRequests({ pending: j.pending ?? 0 }))
+      .catch(() => {});
+  }, [id, data?.allCount]);
 
   useEffect(() => {
     load();
@@ -116,8 +166,10 @@ export default function EventPage({ params }: { params: Promise<{ id: string }> 
     inFlight.current = true;
     setLoadingMore(true);
     try {
-      const params = new URLSearchParams({ cursor: data.nextCursor, sort: data.sort });
+      const params = new URLSearchParams({ cursor: data.nextCursor, sort: data.sort, scope });
       if (folderParam) params.set("folder", folderParam);
+      if (faces !== "any") params.set("faces", faces);
+      if (favoritesOnly) params.set("favorites", "1");
       const res = await fetch(`/api/events/${id}/photos?${params}`);
       if (res.ok) {
         const json = await res.json();
@@ -139,7 +191,7 @@ export default function EventPage({ params }: { params: Promise<{ id: string }> 
       inFlight.current = false;
       setLoadingMore(false);
     }
-  }, [data?.nextCursor, data?.sort, folderParam, id]);
+  }, [data?.nextCursor, data?.sort, folderParam, id, scope, faces, favoritesOnly]);
 
   // While any photo is still being processed, nudge the background worker and
   // refresh so the gallery shows pending -> processing -> ready in real time.
@@ -211,7 +263,13 @@ export default function EventPage({ params }: { params: Promise<{ id: string }> 
     let done = 0;
     let ok = 0;
     let failed = 0;
+    let duplicates = 0;
     let uploadedBytes = 0;
+    // Digest of each SOURCE file, keyed by the (possibly compressed) file that
+    // ends up on the wire. Computed before compression so the same original
+    // hashes identically whatever the quality setting.
+    const hashOf = new Map<File, string | null>();
+    const sizeOf = new Map<File, number>();
     const fmtMB = (b: number) => (b / 1048576).toFixed(0);
     const report = () =>
       setProgress(
@@ -221,6 +279,7 @@ export default function EventPage({ params }: { params: Promise<{ id: string }> 
             : prepped < total
               ? ` · optimizing ${prepped}/${total}`
               : "") +
+          (duplicates ? ` · ${duplicates} already here` : "") +
           (failed ? ` · ${failed} failed` : ""),
       );
 
@@ -233,9 +292,11 @@ export default function EventPage({ params }: { params: Promise<{ id: string }> 
       if (keepOriginal) {
         for (const f of chunk) {
           pathOf.set(f, relOf(f));
+          hashOf.set(f, await hashFile(f));
+          sizeOf.set(f, f.size);
           prepped++;
+          report();
         }
-        report();
         return chunk;
       }
       const out: File[] = new Array(chunk.length);
@@ -243,9 +304,14 @@ export default function EventPage({ params }: { params: Promise<{ id: string }> 
       const worker = async () => {
         while (c < chunk.length) {
           const i = c++;
-          const small = await compressImage(chunk[i]);
+          const source = chunk[i];
+          // Hash the source before compressImage touches it.
+          const digest = await hashFile(source);
+          const small = await compressImage(source);
           out[i] = small;
-          pathOf.set(small, relOf(chunk[i]));
+          pathOf.set(small, relOf(source));
+          hashOf.set(small, digest);
+          sizeOf.set(small, source.size);
           prepped++;
           report();
         }
@@ -302,9 +368,11 @@ export default function EventPage({ params }: { params: Promise<{ id: string }> 
         const batch = chunk.slice(i, i + SUB);
         const form = new FormData();
         form.append("eventId", id);
+        form.append("highRes", String(keepOriginal));
         batch.forEach((f) => {
           form.append("files", f);
           form.append("paths", relPath(f));
+          form.append("hashes", hashOf.get(f) ?? "");
         });
         for (let attempt = 0; attempt < 2; attempt++) {
           try {
@@ -333,7 +401,14 @@ export default function EventPage({ params }: { params: Promise<{ id: string }> 
       chunk: File[],
       uploads: { name: string; key: string; url: string }[],
     ) => {
-      let pending: { name: string; key: string; relativePath: string }[] = [];
+      let pending: {
+        name: string;
+        key: string;
+        relativePath: string;
+        hash?: string;
+        highRes: boolean;
+        bytes?: number;
+      }[] = [];
       const flush = async () => {
         if (pending.length === 0) return;
         const batch = pending;
@@ -357,7 +432,14 @@ export default function EventPage({ params }: { params: Promise<{ id: string }> 
             success = await putToS3(u.url, file);
           }
           if (success) {
-            pending.push({ name: file.name, key: u.key, relativePath: relPath(file) });
+            pending.push({
+              name: file.name,
+              key: u.key,
+              relativePath: relPath(file),
+              hash: hashOf.get(file) ?? undefined,
+              highRes: keepOriginal,
+              bytes: sizeOf.get(file),
+            });
             ok++;
             if (pending.length >= FLUSH_EVERY) await flush();
           } else {
@@ -388,11 +470,30 @@ export default function EventPage({ params }: { params: Promise<{ id: string }> 
         const res = await fetch("/api/upload/presign", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ eventId: id, files: chunk.map((f) => ({ name: f.name })) }),
+          body: JSON.stringify({
+            eventId: id,
+            files: chunk.map((f) => ({ name: f.name, hash: hashOf.get(f) ?? undefined })),
+          }),
         });
         const json = await res.json().catch(() => ({}));
         if (res.ok && json.direct && Array.isArray(json.uploads)) {
-          await directUpload(chunk, json.uploads);
+          // Photos the server already holds get no URL back. Drop them here so
+          // the bytes never leave the machine — the whole point of hashing
+          // before the upload rather than after it.
+          const keep: File[] = [];
+          const urls: { name: string; key: string; url: string }[] = [];
+          chunk.forEach((f, i) => {
+            const u = json.uploads[i];
+            if (!u || u.duplicate || !u.url) {
+              duplicates++;
+              done++;
+            } else {
+              keep.push(f);
+              urls.push(u);
+            }
+          });
+          report();
+          if (keep.length > 0) await directUpload(keep, urls);
         } else {
           await serverUpload(chunk); // local-disk driver or presign error
         }
@@ -401,7 +502,12 @@ export default function EventPage({ params }: { params: Promise<{ id: string }> 
       }
     }
 
-    setProgress(`Done — ${ok} uploaded${failed ? ` · ${failed} failed (retry those)` : ""}.`);
+    setProgress(
+      `Done — ${ok} uploaded` +
+        (duplicates ? ` · ${duplicates} skipped (already in this event)` : "") +
+        (failed ? ` · ${failed} failed (retry those)` : "") +
+        ".",
+    );
     } catch (err) {
       console.error("upload failed:", err);
       setProgress("Upload failed — please try again.");
@@ -480,7 +586,48 @@ export default function EventPage({ params }: { params: Promise<{ id: string }> 
     load();
   }
 
+  /**
+   * Run one bulk action. Sends either the ticked ids or — when "select all
+   * matching" is on — the filter itself, which the server resolves to ids using
+   * the same predicates the list query was built from.
+   */
+  async function runBulk(action: string, extra: Record<string, unknown> = {}) {
+    if (!allMatching && selected.size === 0) return;
+    if (action === "purge" && !confirm(
+      "Delete these permanently? This cannot be undone.",
+    )) return;
+
+    setBulkBusy(true);
+    const body: Record<string, unknown> = { action, ...extra };
+    if (allMatching) {
+      body.selectAll = {
+        folder: folderParam,
+        faces: faces === "any" ? undefined : faces,
+        favoritesOnly: favoritesOnly || undefined,
+      };
+    } else {
+      body.photoIds = [...selected];
+    }
+    const res = await fetch(`/api/events/${id}/photos/bulk`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }).catch(() => null);
+    setBulkBusy(false);
+
+    if (res?.ok) {
+      const json = await res.json().catch(() => null);
+      if (json?.capped) {
+        setProgress(`Applied to the first ${json.affected} — narrow the filter for the rest.`);
+      }
+    }
+    setSelected(new Set());
+    setAllMatching(false);
+    load();
+  }
+
   function toggleSelect(photoId: string) {
+    setAllMatching(false); // a manual tap means "these", not "everything"
     setSelected((prev) => {
       const next = new Set(prev);
       if (next.has(photoId)) next.delete(photoId);
@@ -551,6 +698,15 @@ export default function EventPage({ params }: { params: Promise<{ id: string }> 
                 <KeyRound className="h-3 w-3" />
                 PIN
               </span>
+            )}
+            {requests.pending > 0 && (
+              <a
+                href="#removal-requests"
+                className="data inline-flex items-center gap-1 rounded-md border border-mark/30 bg-mark/10 px-2 py-1 text-xs text-mark"
+              >
+                <Inbox className="h-3 w-3" />
+                {requests.pending} removal {requests.pending === 1 ? "request" : "requests"}
+              </a>
             )}
             {event.is_archived && (
               <span className="data inline-flex items-center gap-1 rounded-md border border-line px-2 py-1 text-xs text-muted">
@@ -703,6 +859,16 @@ export default function EventPage({ params }: { params: Promise<{ id: string }> 
         </div>
       )}
 
+      {requests.pending > 0 && (
+        <RemovalRequests
+          eventId={id}
+          onResolved={() => {
+            setRequests({ pending: 0 });
+            load();
+          }}
+        />
+      )}
+
       {/* Folder tabs + organize mode */}
       <div className="space-y-3">
         <div className="flex flex-wrap items-center gap-2">
@@ -773,7 +939,50 @@ export default function EventPage({ params }: { params: Promise<{ id: string }> 
               + New folder
             </button>
           )}
+          <button
+            onClick={() => {
+              setScope((v) => (v === "live" ? "deleted" : "live"));
+              setSelected(new Set());
+              setAllMatching(false);
+            }}
+            className={tabCls(scope === "deleted")}
+            title="Deleted photos are kept here until you empty the trash"
+          >
+            <span className="inline-flex items-center gap-1.5">
+              <Trash2 className="h-3.5 w-3.5" />
+              Trash
+            </span>
+          </button>
+
           <div className="ml-auto flex items-center gap-2">
+            {scope === "live" && (
+              <>
+                <button
+                  onClick={() => setFavoritesOnly((v) => !v)}
+                  className={tabCls(favoritesOnly)}
+                  title="Only photos someone starred"
+                >
+                  <span className="inline-flex items-center gap-1.5">
+                    <Star className="h-3.5 w-3.5" />
+                    Favourites
+                  </span>
+                </button>
+                <select
+                  value={faces}
+                  onChange={(e) =>
+                    setFaces(e.target.value as "any" | "group" | "solo" | "none")
+                  }
+                  className="field w-auto py-1.5 text-sm"
+                  aria-label="Filter by number of faces"
+                  title="Filter by how many people are in the frame"
+                >
+                  <option value="any">All frames</option>
+                  <option value="group">Group shots</option>
+                  <option value="solo">Solo portraits</option>
+                  <option value="none">No faces</option>
+                </select>
+              </>
+            )}
             <SortMenu
               value={data.sort}
               userDefault={data.userSort}
@@ -792,38 +1001,27 @@ export default function EventPage({ params }: { params: Promise<{ id: string }> 
           </div>
         </div>
 
-        {organizing && (
-          <div className="panel flex flex-wrap items-center gap-2 p-3 text-sm">
-            {selected.size === 0 ? (
-              <span className="data text-muted">
-                Tap frames to select, then move them into a folder.
-              </span>
-            ) : (
-              <>
-                <span className="data text-muted">{selected.size} selected · move to</span>
-                {folders.map((f) => (
-                  <button key={f.id} onClick={() => moveSelected(f.id)} className="btn btn-line">
-                    {f.name}
-                  </button>
-                ))}
-                <button onClick={() => moveSelected(null)} className="btn btn-line">
-                  Unsorted
-                </button>
-                <button
-                  onClick={async () => {
-                    const fid = await createFolder();
-                    if (fid) moveSelected(fid);
-                  }}
-                  className="btn btn-line"
-                >
-                  + New folder
-                </button>
-                <button onClick={() => setSelected(new Set())} className="btn btn-line ml-auto">
-                  Clear
-                </button>
-              </>
-            )}
-          </div>
+        {(organizing || scope === "deleted") && (
+          <BulkBar
+            scope={scope}
+            selectedCount={selected.size}
+            pageCount={photos.length}
+            totalCount={data.total}
+            allMatching={allMatching}
+            folders={folders}
+            busy={bulkBusy}
+            onSelectPage={() => setSelected(new Set(photos.map((p) => p.id)))}
+            onSelectAllMatching={() => setAllMatching(true)}
+            onClear={() => {
+              setSelected(new Set());
+              setAllMatching(false);
+            }}
+            onDelete={() => runBulk("delete")}
+            onRestore={() => runBulk("restore")}
+            onPurge={() => runBulk("purge")}
+            onFavorite={(on) => runBulk(on ? "favorite" : "unfavorite")}
+            onMove={(folderId) => runBulk("move", { folderId })}
+          />
         )}
       </div>
 
@@ -834,7 +1032,7 @@ export default function EventPage({ params }: { params: Promise<{ id: string }> 
         photos={photos}
         theme="contact"
         allowDownloads={event.allow_downloads}
-        selectable={organizing}
+        selectable={organizing || scope === "deleted"}
         selected={selected}
         onToggleSelect={toggleSelect}
         onOpen={setOpenId}
@@ -842,9 +1040,15 @@ export default function EventPage({ params }: { params: Promise<{ id: string }> 
         hasMore={data.nextCursor !== null}
         loadingMore={loadingMore}
         emptyMessage={
-          allCount === 0
-            ? "No frames yet — upload the album above."
-            : "No photos in this folder yet — Organize, select some, and move them here."
+          scope === "deleted"
+            ? "Nothing in the trash. Deleted photos land here and can be restored."
+            : favoritesOnly
+              ? "Nobody has starred a photo in this view yet."
+              : faces !== "any"
+                ? "No frames match that filter."
+                : allCount === 0
+                  ? "No frames yet — upload the album above."
+                  : "No photos in this folder yet — Organize, select some, and move them here."
         }
       />
 

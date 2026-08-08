@@ -37,11 +37,18 @@ export async function POST(req: NextRequest) {
   const photos = Array.isArray(body.photos) ? body.photos : [];
   const results: { name: string; photo_id: string }[] = [];
   let skipped = 0;
+  let duplicates = 0;
 
   for (const p of photos) {
     const key = (p?.key ?? "").toString();
     const name = (p?.name ?? "file").toString();
     const relativePath = p?.relativePath ? p.relativePath.toString() : null;
+    // Digest of the source file, computed in the browser before any re-encode.
+    // Validated here rather than trusted: it becomes a unique key.
+    const hash =
+      typeof p?.hash === "string" && /^[a-f0-9]{64}$/.test(p.hash) ? p.hash : null;
+    const highRes = p?.highRes === true;
+    const bytes = Number.isFinite(p?.bytes) ? Math.trunc(p.bytes) : null;
 
     // Security: only accept keys this event owns (presign mints "<eventId>/…"),
     // so a photographer can't register objects outside their own event.
@@ -55,12 +62,24 @@ export async function POST(req: NextRequest) {
       continue;
     }
 
+    // ON CONFLICT DO NOTHING against the partial unique index closes the race
+    // the presign check cannot: two tabs uploading the same folder both pass
+    // the "do we have it?" question before either has inserted. The index is
+    // the only thing that can arbitrate, so let it.
     const [photo] = await query<{ id: string }>(
-      `INSERT INTO photos (event_id, original_filename, relative_path, storage_key, status)
-       VALUES ($1, $2, $3, $4, 'pending')
+      `INSERT INTO photos (event_id, original_filename, relative_path, storage_key,
+                           status, content_hash, high_res, bytes)
+       VALUES ($1, $2, $3, $4, 'pending', $5, $6, $7)
+       ON CONFLICT (event_id, content_hash)
+         WHERE content_hash IS NOT NULL AND deleted_at IS NULL
+         DO NOTHING
        RETURNING id`,
-      [eventId, name, relativePath, key],
+      [eventId, name, relativePath, key, hash, highRes, bytes],
     );
+    if (!photo) {
+      duplicates++; // another writer got there first
+      continue;
+    }
     results.push({ name, photo_id: photo.id });
   }
 
@@ -73,5 +92,8 @@ export async function POST(req: NextRequest) {
     }
   });
 
-  return NextResponse.json({ registered: results.length, skipped, results }, { status: 201 });
+  return NextResponse.json(
+    { registered: results.length, skipped, duplicates, results },
+    { status: 201 },
+  );
 }
