@@ -5,6 +5,7 @@ import { query } from "@/lib/db";
 import { getObject, isVideoFile } from "@/lib/storage";
 import { getCurrentUser } from "@/lib/auth";
 import { hasPass } from "@/lib/guestpass";
+import { resolveGuestEvent } from "@/lib/guestevent";
 
 export const runtime = "nodejs";
 export const maxDuration = 60;
@@ -24,7 +25,13 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
  */
 export async function POST(req: NextRequest) {
   const form = await req.formData();
-  const eventId = form.get("eventId")?.toString() ?? "";
+  // A guest holds a share slug, not an event id. Accepting either keeps internal
+  // identifiers off the guest surface without giving the guest page a second
+  // download path to maintain.
+  const slug = form.get("slug")?.toString() ?? "";
+  const eventId = slug
+    ? ((await resolveGuestEvent(slug))?.id ?? "")
+    : (form.get("eventId")?.toString() ?? "");
   const ids = (form.get("photoIds")?.toString() ?? "")
     .split(",")
     .map((s) => s.trim())

@@ -190,9 +190,62 @@ CREATE TABLE IF NOT EXISTS faces (
     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS idx_faces_event ON faces(event_id);
--- Cosine-distance ANN index. Lists tuned for small/MVP datasets.
-CREATE INDEX IF NOT EXISTS idx_faces_embedding
-    ON faces USING ivfflat (embedding vector_cosine_ops) WITH (lists = 100);
+-- Cosine-distance ANN index (migration 011). HNSW rather than ivfflat: recall
+-- holds as the corpus grows without rebuilding, and it is tunable per query via
+-- hnsw.ef_search rather than per index. See web/lib/faces.ts.
+CREATE INDEX IF NOT EXISTS idx_faces_embedding_hnsw
+    ON faces USING hnsw (embedding vector_cosine_ops)
+    WITH (m = 16, ef_construction = 64);
+CREATE INDEX IF NOT EXISTS idx_faces_event_photo ON faces(event_id, photo_id);
+
+-- People: an event's faces grouped into guests (migration 011).
+CREATE TABLE IF NOT EXISTS person_clusters (
+    id            UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    event_id      UUID NOT NULL REFERENCES events(id) ON DELETE CASCADE,
+    label         TEXT,                     -- named by the photographer
+    centroid      vector(512),
+    face_count    INT NOT NULL DEFAULT 0,
+    photo_count   INT NOT NULL DEFAULT 0,
+    cover_face_id UUID,
+    created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at    TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_clusters_event ON person_clusters(event_id, face_count DESC);
+
+ALTER TABLE faces
+  ADD COLUMN IF NOT EXISTS cluster_id UUID REFERENCES person_clusters(id) ON DELETE SET NULL;
+CREATE INDEX IF NOT EXISTS idx_faces_cluster ON faces(cluster_id) WHERE cluster_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_faces_unclustered ON faces(event_id) WHERE cluster_id IS NULL;
+
+-- "Tell me when I appear": the one place a selfie-derived vector is kept, and
+-- only because the guest asked. The image itself is still never stored.
+CREATE TABLE IF NOT EXISTS face_watches (
+    id          UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    event_id    UUID NOT NULL REFERENCES events(id) ON DELETE CASCADE,
+    embedding   vector(512) NOT NULL,
+    label       TEXT,
+    email       TEXT,
+    phone       TEXT,
+    guest_key   TEXT NOT NULL,
+    unsubscribed_at  TIMESTAMPTZ,
+    last_notified_at TIMESTAMPTZ,
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_face_watch_guest ON face_watches(event_id, guest_key);
+CREATE INDEX IF NOT EXISTS idx_face_watches_event
+    ON face_watches(event_id) WHERE unsubscribed_at IS NULL;
+
+-- What each watch was already told about, so a retry cannot mail twice.
+CREATE TABLE IF NOT EXISTS face_watch_hits (
+    watch_id    UUID NOT NULL REFERENCES face_watches(id) ON DELETE CASCADE,
+    photo_id    UUID NOT NULL REFERENCES photos(id) ON DELETE CASCADE,
+    distance    REAL,
+    notified_at TIMESTAMPTZ,
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (watch_id, photo_id)
+);
+CREATE INDEX IF NOT EXISTS idx_watch_hits_pending
+    ON face_watch_hits(watch_id) WHERE notified_at IS NULL;
 
 -- Client review / selection workflow ----------------------------------------
 CREATE TABLE IF NOT EXISTS user_selections (

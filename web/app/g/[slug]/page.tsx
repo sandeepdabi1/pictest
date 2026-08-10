@@ -7,6 +7,7 @@ import { resolveGuestEvent, isLocked, uploadedSinceFor, toGuestPhoto } from "@/l
 import GuestUpload from "@/components/GuestUpload";
 import GuestGalleryView from "@/components/GuestGalleryView";
 import GalleryLock from "@/components/GalleryLock";
+import SelfieHero from "@/components/SelfieHero";
 
 export const runtime = "nodejs";
 
@@ -123,37 +124,25 @@ export default async function GuestGallery({
 
   return (
     <div className="space-y-14">
-      <section className="space-y-6 pt-4 text-center">
-        <span className="eyebrow">You&apos;re on the guest list</span>
-        <h1 className="display-hero mx-auto max-w-3xl">{event.name}</h1>
-        <p className="mx-auto max-w-md text-lg leading-relaxed text-ink/75">
-          {isPrivate ? (
-            <>
-              This gallery is private — each guest sees only the photos
-              they&apos;re in. One selfie unlocks yours.
-            </>
-          ) : (
-            <>
-              {total} {total === 1 ? "frame" : "frames"} from this event. Skip the scroll —
-              one selfie pulls every photo you&apos;re in.
-            </>
-          )}
-        </p>
-        <div className="flex justify-center pt-2">
-          <a href={`/events/${event.id}/find`} className="btn btn-mark btn-lg lift group">
-            Find my photos
-            <span aria-hidden className="transition-transform duration-300 group-hover:translate-x-1">
-              →
-            </span>
-          </a>
-        </div>
-        <p className="eyebrow">
-          No app · no sign-up{isPrivate && " · private gallery"} · downloads{" "}
-          {event.allow_downloads ? "enabled" : "off"}
-          {event.has_download_pin && event.allow_downloads && " (PIN)"}
-          {event.allow_guest_uploads && " · guests can add photos"}
-        </p>
-      </section>
+      {/* Selfie search IS the page, not a link to another one. A guest
+          arriving from a QR code at the reception should be able to point the
+          front camera at themselves without navigating anywhere first. */}
+      <SelfieHero
+        slug={slug}
+        eventName={event.name}
+        total={total}
+        theme={event.theme}
+        allowDownloads={event.allow_downloads}
+        allowDeleteRequests={event.allow_delete_requests}
+        isPrivate={isPrivate}
+      />
+
+      <p className="eyebrow text-center">
+        No app · no sign-up{isPrivate && " · private gallery"} · downloads{" "}
+        {event.allow_downloads ? "enabled" : "off"}
+        {event.has_download_pin && event.allow_downloads && " (PIN)"}
+        {event.allow_guest_uploads && " · guests can add photos"}
+      </p>
 
       {event.allow_guest_uploads && <GuestUpload slug={slug} />}
 
@@ -177,7 +166,7 @@ export default async function GuestGallery({
       {photos.length > 0 && (
         <section className="rule space-y-4 pt-10">
           <div className="flex items-center justify-between">
-            <span className="eyebrow">The contact sheet</span>
+            <span className="eyebrow">Or browse everything</span>
             <span className="eyebrow">{total} exp.</span>
           </div>
           <GuestGalleryView

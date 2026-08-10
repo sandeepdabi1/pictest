@@ -30,6 +30,7 @@ import PhotoGrid, { type GridPhoto } from "@/components/PhotoGrid";
 import SortMenu from "@/components/SortMenu";
 import BulkBar from "@/components/BulkBar";
 import RemovalRequests from "@/components/RemovalRequests";
+import People from "@/components/People";
 import GallerySettings, { type GallerySettingsState } from "@/components/GallerySettings";
 import { compressImage } from "@/lib/compress";
 import { hashFile } from "@/lib/hash";
@@ -868,6 +869,8 @@ export default function EventPage({ params }: { params: Promise<{ id: string }> 
           }}
         />
       )}
+
+      {indexedCount > 0 && <People eventId={id} />}
 
       {/* Folder tabs + organize mode */}
       <div className="space-y-3">

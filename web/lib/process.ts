@@ -21,6 +21,8 @@ import {
 import { detectFaces, detectVideoFaces, toVectorLiteral, type DetectedFace } from "@/lib/ai";
 import { makeWebVersion } from "@/lib/watermark";
 import { readCapturedAt } from "@/lib/exif";
+import { recordWatchHits } from "@/lib/faces";
+import { sendWatchNotifications } from "@/lib/notify";
 
 const MAX_ATTEMPTS = 3;
 
@@ -49,15 +51,29 @@ export async function processPendingForEvent(
   inFlight.add(eventId);
   const deadline = Date.now() + budgetMs;
   let processed = 0;
+  const indexed: string[] = [];
   try {
     while (Date.now() < deadline) {
       const photo = await claimNextPending(eventId);
       if (!photo) break;
       await processOne(photo);
+      indexed.push(photo.id);
       processed++;
     }
   } finally {
     inFlight.delete(eventId);
+  }
+
+  // Anyone watching this gallery for their own face gets the newly indexed
+  // photos matched against them. Best-effort throughout: a guest missing a
+  // notification is a far smaller failure than an upload appearing to break.
+  if (indexed.length > 0) {
+    try {
+      await recordWatchHits(eventId, indexed);
+      await sendWatchNotifications(eventId);
+    } catch (err) {
+      console.error("watch notification pass failed:", err);
+    }
   }
   return processed;
 }
