@@ -3,6 +3,7 @@ import { query } from "@/lib/db";
 import { getCurrentUser, hashPassword } from "@/lib/auth";
 import { isValidPin } from "@/lib/guestpass";
 import { SHARE_SLUG_SQL } from "@/lib/share";
+import { issueJoinCode } from "@/lib/membership";
 
 export const runtime = "nodejs";
 
@@ -98,6 +99,37 @@ export async function PATCH(
     }
   }
 
+  /* ---- spoken join code -------------------------------------------------- */
+
+  // Six characters a guest can hear across a noisy room. Short enough to say is
+  // short enough to guess, so it is issued with an optional expiry and the join
+  // route rate-limits hard; the long share_slug remains the real credential.
+  if (body.join_code === true || typeof body.join_code_hours === "number") {
+    const hours =
+      typeof body.join_code_hours === "number" && body.join_code_hours > 0
+        ? Math.min(24 * 90, Math.trunc(body.join_code_hours))
+        : null;
+    await issueJoinCode(id, hours);
+  } else if (body.join_code === false) {
+    await query(
+      `UPDATE events SET join_code = NULL, join_code_expires_at = NULL WHERE id = $1`,
+      [id],
+    );
+  }
+
+  /* ---- revoke every outstanding image link ------------------------------- */
+
+  // Rotating share_slug revokes the gallery PAGE and does nothing to image URLs
+  // already handed out — those are served straight from the CDN. Bumping the
+  // media version invalidates every signature minted so far, which is what
+  // "revoke access" has to mean if it is to mean anything.
+  if (body.revoke_media_links === true) {
+    await query(
+      `UPDATE events SET media_key_version = media_key_version + 1 WHERE id = $1`,
+      [id],
+    );
+  }
+
   /* ---- rotate the anonymous link (revoke + reissue in one step) ---------- */
   if (body.rotate_anonymous_link === true) {
     await query(
@@ -107,7 +139,7 @@ export async function PATCH(
   }
 
   const [event] = await query(
-    `SELECT id, anonymous_slug,
+    `SELECT id, anonymous_slug, media_key_version, join_code, join_code_expires_at,
             gallery_password_hash IS NOT NULL AS has_gallery_password,
             download_pin_hash     IS NOT NULL AS has_download_pin
        FROM events WHERE id = $1`,

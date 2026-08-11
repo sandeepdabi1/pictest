@@ -8,6 +8,8 @@ export interface LightboxItem {
   storage_key: string;
   web_key: string | null;
   original_filename: string;
+  /** Server-signed URL, when the caller has one (guest galleries). */
+  url?: string;
 }
 
 /**
@@ -130,7 +132,7 @@ export default function Lightbox({
         ) : (
           // eslint-disable-next-line @next/next/no-img-element
           <img
-            src={fileUrl(item.web_key ?? item.storage_key)}
+            src={item.url ?? fileUrl(item.web_key ?? item.storage_key)}
             alt={item.original_filename}
             className="max-h-full max-w-full object-contain"
           />

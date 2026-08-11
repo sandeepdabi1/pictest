@@ -67,7 +67,7 @@ async function loadGallery(slug: string, folderParam?: string) {
     isPrivate,
     // Same reduction the paginated route applies — internal state must not ride
     // into the HTML just because this page happens to query the rows directly.
-    photos: page.photos.map(toGuestPhoto),
+    photos: page.photos.map((x) => toGuestPhoto(x, event.media_key_version)),
     nextCursor: page.nextCursor,
     total,
     folders,

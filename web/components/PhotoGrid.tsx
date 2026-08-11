@@ -12,6 +12,12 @@ export type GridPhoto = {
   web_key: string | null;
   width?: number | null;
   height?: number | null;
+  /**
+   * Server-signed URL for the web copy. Present on guest payloads, where the
+   * signature can only be minted server-side. Falls back to fileUrl() for the
+   * owner views, which go through the auth-gated route anyway.
+   */
+  url?: string;
   status?: string;
   indexed?: boolean;
   error?: string | null;
@@ -156,7 +162,7 @@ export default function PhotoGrid({
               ) : (
                 // eslint-disable-next-line @next/next/no-img-element
                 <img
-                  src={fileUrl(p.web_key ?? p.storage_key)}
+                  src={p.url ?? fileUrl(p.web_key ?? p.storage_key)}
                   alt={p.original_filename}
                   loading="lazy"
                   decoding="async"

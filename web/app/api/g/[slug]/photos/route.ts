@@ -62,7 +62,7 @@ export async function GET(
   });
 
   return NextResponse.json({
-    photos: page.photos.map(toGuestPhoto),
+    photos: page.photos.map((x) => toGuestPhoto(x, event.media_key_version)),
     nextCursor: page.nextCursor,
     total,
   });

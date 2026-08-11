@@ -15,6 +15,8 @@ const EVENT_FIELDS = `id, name, privacy_type, allow_downloads, allow_guest_uploa
         watermark_url, share_slug, anonymous_slug, sort_strategy, theme,
         is_archived, see_previous_photos, cover_photo_id, cover_focal_x,
         cover_focal_y, high_res_default, allow_delete_requests, allow_comments,
+        link_joins_directly, invite_only, guest_folder_only, join_code,
+        join_code_expires_at, media_key_version, original_creator,
         gallery_password_hash IS NOT NULL AS has_gallery_password,
         download_pin_hash     IS NOT NULL AS has_download_pin,
         created_at`;
@@ -182,6 +184,9 @@ export async function PATCH(
             high_res_default      = COALESCE($14, high_res_default),
             allow_delete_requests = COALESCE($15, allow_delete_requests),
             allow_comments        = COALESCE($16, allow_comments),
+            link_joins_directly   = COALESCE($17, link_joins_directly),
+            invite_only           = COALESCE($18, invite_only),
+            guest_folder_only     = COALESCE($19, guest_folder_only),
             cover_focal_x       = COALESCE($10, cover_focal_x),
             cover_focal_y       = COALESCE($11, cover_focal_y),
             -- Only accept a cover that is actually a photo in THIS event,
@@ -214,6 +219,9 @@ export async function PATCH(
       bool(body.high_res_default),
       bool(body.allow_delete_requests),
       bool(body.allow_comments),
+      bool(body.link_joins_directly),
+      bool(body.invite_only),
+      bool(body.guest_folder_only),
     ],
   );
   if (!event) return NextResponse.json({ error: "not found" }, { status: 404 });

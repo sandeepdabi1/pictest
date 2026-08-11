@@ -13,6 +13,7 @@ import { query } from "./db";
 import { readJoinedAt, hasPass } from "./guestpass";
 import { normalizeSort, normalizeTheme, type SortStrategy, type ThemeName } from "./gallery";
 import type { GalleryPhoto } from "./gallery-query";
+import { signedFileUrl } from "./mediasign";
 
 export type GuestEvent = {
   id: string;
@@ -26,6 +27,11 @@ export type GuestEvent = {
   has_download_pin: boolean;
   allow_delete_requests: boolean;
   allow_comments: boolean;
+  /** Bumped to kill every outstanding signed image URL for this event. */
+  media_key_version: number;
+  link_joins_directly: boolean;
+  invite_only: boolean;
+  guest_folder_only: boolean;
   cover_photo_id: string | null;
   cover_focal_x: number;
   cover_focal_y: number;
@@ -54,6 +60,7 @@ export async function resolveGuestEvent(slug: string): Promise<GuestEvent | null
     `SELECT id, name, allow_downloads, allow_guest_uploads, privacy_type,
             share_slug, anonymous_slug, see_previous_photos,
             sort_strategy, theme, allow_delete_requests, allow_comments,
+            media_key_version, link_joins_directly, invite_only, guest_folder_only,
             cover_photo_id, cover_focal_x, cover_focal_y,
             gallery_password_hash IS NOT NULL AS has_gallery_password,
             download_pin_hash     IS NOT NULL AS has_download_pin
@@ -100,9 +107,15 @@ export type GuestPhoto = {
   captured_at: string | null;
   face_count: number;
   favorite_count: number;
+  /**
+   * Pre-signed URL for the web copy. Minted here rather than in the browser
+   * because signing in the browser would mean shipping the signing key there,
+   * which is not signing.
+   */
+  url: string;
 };
 
-export function toGuestPhoto(p: GalleryPhoto): GuestPhoto {
+export function toGuestPhoto(p: GalleryPhoto, mediaVersion = 1): GuestPhoto {
   return {
     id: p.id,
     original_filename: p.original_filename,
@@ -113,6 +126,7 @@ export function toGuestPhoto(p: GalleryPhoto): GuestPhoto {
     captured_at: p.captured_at,
     face_count: p.face_count,
     favorite_count: p.favorite_count,
+    url: signedFileUrl(p.web_key ?? p.storage_key, mediaVersion),
   };
 }
 

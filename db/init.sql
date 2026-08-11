@@ -55,6 +55,16 @@ CREATE TABLE IF NOT EXISTS events (
     high_res_default      BOOLEAN NOT NULL DEFAULT false,
     allow_delete_requests BOOLEAN NOT NULL DEFAULT true,
     allow_comments        BOOLEAN NOT NULL DEFAULT false,
+    -- Membership + access (migration 012). The single guest-uploads boolean
+    -- split into the three questions it was conflating, plus a spoken join code.
+    join_code             TEXT,
+    join_code_expires_at  TIMESTAMPTZ,
+    link_joins_directly   BOOLEAN NOT NULL DEFAULT true,
+    invite_only           BOOLEAN NOT NULL DEFAULT false,
+    guest_folder_only     BOOLEAN NOT NULL DEFAULT false,
+    original_creator      UUID,      -- survives an ownership transfer
+    -- Bumped to invalidate every outstanding signed image URL at once.
+    media_key_version     INT NOT NULL DEFAULT 1,
     created_at      TIMESTAMPTZ  NOT NULL DEFAULT now()
 );
 -- Partial: most events have no anonymous link, and NULLs must not collide.
@@ -62,6 +72,80 @@ CREATE UNIQUE INDEX IF NOT EXISTS uq_events_anonymous_slug
     ON events(anonymous_slug) WHERE anonymous_slug IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_events_photographer_archived
     ON events(photographer_id, is_archived, created_at DESC);
+-- Join codes are unique globally, not per event: a guest reading a code aloud
+-- shouldn't also have to say which gallery it belongs to.
+CREATE UNIQUE INDEX IF NOT EXISTS uq_events_join_code
+    ON events(join_code) WHERE join_code IS NOT NULL;
+
+-- Who is in an event, and what they may do (migration 012). Before this,
+-- holding the share link WAS the permission and everyone holding it was
+-- identical — see web/lib/membership.ts.
+CREATE TABLE IF NOT EXISTS event_members (
+    id         UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    event_id   UUID NOT NULL REFERENCES events(id) ON DELETE CASCADE,
+    user_id    UUID NOT NULL,          -- no FK: guest rows are disposable
+    role       TEXT NOT NULL DEFAULT 'guest',  -- owner | admin | guest
+    can_upload BOOLEAN NOT NULL DEFAULT false,
+    all_photos BOOLEAN NOT NULL DEFAULT true,
+    is_muted   BOOLEAN NOT NULL DEFAULT false,
+    blocked_at TIMESTAMPTZ,            -- set, not deleted, so they can't rejoin
+    blocked_by UUID,
+    display_name TEXT,
+    joined_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+    last_seen_at TIMESTAMPTZ
+);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_event_member ON event_members(event_id, user_id);
+CREATE INDEX IF NOT EXISTS idx_members_event
+    ON event_members(event_id, role) WHERE blocked_at IS NULL;
+CREATE INDEX IF NOT EXISTS idx_members_user ON event_members(user_id);
+
+-- "Can I see this?" for a private or invite-only gallery.
+CREATE TABLE IF NOT EXISTS event_access_requests (
+    id           UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    event_id     UUID NOT NULL REFERENCES events(id) ON DELETE CASCADE,
+    user_id      UUID,
+    requester_key TEXT NOT NULL,       -- signed anonymous guest key
+    requester_label TEXT,
+    message      TEXT,
+    status       TEXT NOT NULL DEFAULT 'pending',
+    resolved_at  TIMESTAMPTZ,
+    resolved_by  UUID,
+    created_at   TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_access_request_open
+    ON event_access_requests(event_id, requester_key) WHERE status = 'pending';
+CREATE INDEX IF NOT EXISTS idx_access_requests_event
+    ON event_access_requests(event_id, status, created_at DESC);
+
+-- Handing a gallery to the couple. Two-sided: an event carries storage cost and
+-- responsibility for other people's photographs, so it can't be pushed onto
+-- someone who hasn't accepted.
+CREATE TABLE IF NOT EXISTS event_transfers (
+    id           UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    event_id     UUID NOT NULL REFERENCES events(id) ON DELETE CASCADE,
+    from_user_id UUID NOT NULL,
+    to_user_id   UUID,
+    to_email     TEXT NOT NULL,
+    status       TEXT NOT NULL DEFAULT 'pending',
+    token        TEXT NOT NULL,        -- the link in the email IS the credential
+    expires_at   TIMESTAMPTZ NOT NULL DEFAULT (now() + interval '14 days'),
+    resolved_at  TIMESTAMPTZ,
+    created_at   TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_transfer_token ON event_transfers(token);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_transfer_open
+    ON event_transfers(event_id) WHERE status = 'pending';
+
+-- Studio staff, granted across ALL of the owner's events at once.
+CREATE TABLE IF NOT EXISTS user_delegates (
+    id          UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    owner_id    UUID NOT NULL,
+    delegate_id UUID NOT NULL,
+    access      TEXT NOT NULL DEFAULT 'upload',  -- upload | manage | full
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_delegate ON user_delegates(owner_id, delegate_id);
+CREATE INDEX IF NOT EXISTS idx_delegates_of ON user_delegates(delegate_id);
 
 -- Folders / albums ----------------------------------------------------------
 -- Named buckets inside an event ("Ceremony", "Highlights"). A photo lives in at

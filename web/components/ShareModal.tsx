@@ -35,6 +35,31 @@ export default function ShareModal({
   const [savingUploads, setSavingUploads] = useState(false);
   const [isPrivate, setIsPrivate] = useState(privacyType === "selfie_only");
   const [savingPrivacy, setSavingPrivacy] = useState(false);
+  // The spoken six-character code. Separate from the slug because a link is for
+  // QR codes and WhatsApp, and a code is for saying out loud across a room.
+  const [joinCode, setJoinCode] = useState<string | null>(null);
+  const [codeBusy, setCodeBusy] = useState(false);
+
+  useEffect(() => {
+    fetch(`/api/events/${eventId}`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((j) => j?.event && setJoinCode(j.event.join_code ?? null))
+      .catch(() => {});
+  }, [eventId]);
+
+  async function toggleCode(on: boolean) {
+    setCodeBusy(true);
+    const res = await fetch(`/api/events/${eventId}/security`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ join_code: on }),
+    }).catch(() => null);
+    setCodeBusy(false);
+    if (res?.ok) {
+      const j = await res.json().catch(() => null);
+      setJoinCode(j?.join_code ?? null);
+    }
+  }
 
   async function togglePrivacy() {
     const next = !isPrivate;
@@ -57,6 +82,34 @@ export default function ShareModal({
   useEffect(() => setOrigin(window.location.origin), []);
 
   const guestLink = `${origin}/g/${slug}`;
+  // Rendered below; kept here so the JSX stays readable.
+  const codeBlock = (
+    <div className="space-y-2 border-t border-line pt-4">
+      <span className="label">Spoken join code</span>
+      {joinCode ? (
+        <div className="flex flex-wrap items-center gap-3">
+          <span className="data rounded-lg border border-mark/40 bg-mark/10 px-4 py-2 text-2xl font-bold tracking-[0.3em] text-mark">
+            {joinCode}
+          </span>
+          <button onClick={() => toggleCode(true)} disabled={codeBusy} className="btn btn-line">
+            New code
+          </button>
+          <button onClick={() => toggleCode(false)} disabled={codeBusy} className="btn btn-line">
+            Turn off
+          </button>
+        </div>
+      ) : (
+        <button onClick={() => toggleCode(true)} disabled={codeBusy} className="btn btn-line">
+          {codeBusy ? "Creating…" : "Create a join code"}
+        </button>
+      )}
+      <p className="text-xs leading-relaxed text-muted">
+        Six characters a guest can hear across a room and type at{" "}
+        <span className="data">{origin}/join</span>. No look-alike letters — no
+        O, I, L, 0 or 1. The link above stays the main way in.
+      </p>
+    </div>
+  );
   const qrSrc = `/api/share/${slug}/qr`;
 
   async function copy() {
@@ -191,6 +244,7 @@ export default function ShareModal({
             </span>
           </label>
         </div>
+        {codeBlock}
       </div>
     </div>
   );
