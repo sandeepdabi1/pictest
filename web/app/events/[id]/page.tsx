@@ -146,6 +146,28 @@ export default function EventPage({ params }: { params: Promise<{ id: string }> 
     }
   }, [id, sortOverride, folderParam, scope, faces, favoritesOnly]);
 
+  /**
+   * Hold the page while an upload is in flight.
+   *
+   * Every link out of here is a real navigation, which tears down the
+   * JavaScript context and kills the upload mid-flight — files already in
+   * storage then never get registered and become invisible orphans. The
+   * browser's own "leave site?" prompt is the only thing that can intervene,
+   * and it only appears if a handler is registered.
+   */
+  useEffect(() => {
+    if (!uploading) return;
+    const hold = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      // Browsers ignore custom text now and show their own wording; returning a
+      // value is still what triggers the prompt at all.
+      e.returnValue = "";
+      return "";
+    };
+    window.addEventListener("beforeunload", hold);
+    return () => window.removeEventListener("beforeunload", hold);
+  }, [uploading]);
+
   /** Pending removal requests — a badge, so the queue isn't invisible. */
   useEffect(() => {
     fetch(`/api/events/${id}/delete-requests?status=pending`)
@@ -428,7 +450,7 @@ export default function EventPage({ params }: { params: Promise<{ id: string }> 
     const avgMb =
       originals.reduce((s2, f) => s2 + f.size, 0) / Math.max(1, originals.length) / 1048576;
     const PUT_CONCURRENCY = avgMb > 6 ? 2 : avgMb > 3 ? 4 : 8;
-    const FLUSH_EVERY = 10;
+    const FLUSH_EVERY = 2;
     const directUpload = async (
       chunk: File[],
       uploads: { name: string; key: string; url: string }[],
@@ -441,15 +463,41 @@ export default function EventPage({ params }: { params: Promise<{ id: string }> 
         highRes: boolean;
         bytes?: number;
       }[] = [];
+
+      /**
+       * Register landed objects as photo rows.
+       *
+       * A file that reaches storage but never gets registered is invisible
+       * forever: it occupies space, appears in no gallery, and the uploader has
+       * already counted it as "uploaded". That happened for real — ten files in
+       * the bucket, zero rows — because this batched by ten and swallowed its
+       * own errors, so navigating away mid-batch stranded them silently.
+       *
+       * Now: the batch is put back on failure so the next flush retries it, and
+       * a genuine failure is surfaced rather than hidden.
+       */
       const flush = async () => {
         if (pending.length === 0) return;
         const batch = pending;
         pending = [];
-        await fetch("/api/upload/complete", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ eventId: id, photos: batch }),
-        }).catch(() => {});
+        try {
+          const res = await fetch("/api/upload/complete", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ eventId: id, photos: batch }),
+          });
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          const json = await res.json().catch(() => null);
+          // The server skips keys whose object it cannot find. Those are lost
+          // uploads, not successes — say so instead of counting them.
+          if (json && typeof json.skipped === "number" && json.skipped > 0) {
+            lastUploadError = `${json.skipped} file(s) landed but couldn't be registered`;
+          }
+        } catch (err) {
+          pending = batch.concat(pending); // retry on the next flush
+          lastUploadError = `couldn't register uploads (${String(err).slice(0, 40)})`;
+          report();
+        }
       };
 
       let cursor = 0;
@@ -873,6 +921,12 @@ export default function EventPage({ params }: { params: Promise<{ id: string }> 
         </span>
         {progress && (
           <span className="data w-full border-t border-line pt-3 text-sm text-mark">{progress}</span>
+        )}
+        {uploading && (
+          <span className="data w-full text-xs text-muted">
+            Keep this tab open and in the foreground. Leaving the page stops the
+            upload, and switching apps can slow it right down.
+          </span>
         )}
       </div>
 
