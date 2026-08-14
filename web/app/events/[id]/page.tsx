@@ -267,6 +267,9 @@ export default function EventPage({ params }: { params: Promise<{ id: string }> 
     let failed = 0;
     let duplicates = 0;
     let uploadedBytes = 0;
+    // The last failure reason, surfaced in the progress line. Without it a
+    // failed batch says only "407 failed", which is true and useless.
+    let lastUploadError = "";
     // Digest of each SOURCE file, keyed by the (possibly compressed) file that
     // ends up on the wire. Computed before compression so the same original
     // hashes identically whatever the quality setting.
@@ -328,15 +331,28 @@ export default function EventPage({ params }: { params: Promise<{ id: string }> 
     // PUT one file to S3 via XHR (not fetch) so we get live byte progress and can
     // abort a stalled upload. A hung request used to block the queue — only a few
     // of many files would finish. On stall/error/abort we resolve false → retry.
-    const STALL_MS = 30000; // no progress for 30s → abort this attempt
+    //
+    // The timeout scales with file size because a fixed one punishes exactly the
+    // uploads it should protect. Measured on a real 432-photo batch: ~0.9 MB/s
+    // total, split across the concurrency below, so a 10MB original needs
+    // minutes of wall-clock. Worse, a browser will hold some queued requests at
+    // zero bytes while others transmit, so a flat 30s guard aborts uploads that
+    // were merely waiting their turn — then retries them into the same jam. That
+    // is how a batch reports "0 uploaded, 407 failed" on a connection that was
+    // working fine.
+    const stallMsFor = (file: File) =>
+      Math.min(300_000, 60_000 + (file.size / 1048576) * 20_000);
+
     const putToS3 = (url: string, file: File) =>
       new Promise<boolean>((resolve) => {
         const xhr = new XMLHttpRequest();
+        const stallMs = stallMsFor(file);
         let last = Date.now();
         let prev = 0;
         const guard = setInterval(() => {
-          if (Date.now() - last > STALL_MS) {
+          if (Date.now() - last > stallMs) {
             clearInterval(guard);
+            lastUploadError = `stalled after ${Math.round(stallMs / 1000)}s`;
             xhr.abort();
           }
         }, 5000);
@@ -353,10 +369,18 @@ export default function EventPage({ params }: { params: Promise<{ id: string }> 
         xhr.onload = () => {
           clearInterval(guard);
           const okFlag = xhr.status >= 200 && xhr.status < 300;
-          if (!okFlag) rollback();
+          if (!okFlag) {
+            lastUploadError = `storage rejected it (HTTP ${xhr.status})`;
+            rollback();
+          }
           resolve(okFlag);
         };
-        xhr.onerror = () => { clearInterval(guard); rollback(); resolve(false); };
+        xhr.onerror = () => {
+          clearInterval(guard);
+          lastUploadError = "network dropped";
+          rollback();
+          resolve(false);
+        };
         xhr.onabort = () => { clearInterval(guard); rollback(); resolve(false); };
         xhr.open("PUT", url);
         xhr.send(file);
@@ -397,7 +421,13 @@ export default function EventPage({ params }: { params: Promise<{ id: string }> 
     // bypassing our server), then register the landed objects so processing runs.
     // Landed files are registered in small groups so the gallery fills in as the
     // upload runs, rather than all at the end.
-    const PUT_CONCURRENCY = 8;
+    // Fewer parallel uploads for bigger files. Eight concurrent 10MB PUTs on a
+    // home connection give each ~1/8th of the uplink, so every single one
+    // crawls and the whole batch looks stalled; two or three finish quickly and
+    // the queue drains steadily instead.
+    const avgMb =
+      originals.reduce((s2, f) => s2 + f.size, 0) / Math.max(1, originals.length) / 1048576;
+    const PUT_CONCURRENCY = avgMb > 6 ? 2 : avgMb > 3 ? 4 : 8;
     const FLUSH_EVERY = 10;
     const directUpload = async (
       chunk: File[],
@@ -508,7 +538,8 @@ export default function EventPage({ params }: { params: Promise<{ id: string }> 
       `Done — ${ok} uploaded` +
         (duplicates ? ` · ${duplicates} skipped (already in this event)` : "") +
         (failed ? ` · ${failed} failed (retry those)` : "") +
-        ".",
+        "." +
+        (failed && lastUploadError ? ` Last error: ${lastUploadError}.` : ""),
     );
     } catch (err) {
       console.error("upload failed:", err);
