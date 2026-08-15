@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse, after } from "next/server";
 import { query } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth";
-import { objectExists } from "@/lib/storage";
+import { objectExists, StorageUnavailable } from "@/lib/storage";
 import { processPendingForEvent } from "@/lib/process";
 
 export const runtime = "nodejs";
@@ -38,6 +38,9 @@ export async function POST(req: NextRequest) {
   const results: { name: string; photo_id: string }[] = [];
   let skipped = 0;
   let duplicates = 0;
+  // Set when the bucket stops answering. Registration then stops entirely
+  // rather than continuing to "skip" files it cannot verify — see below.
+  let storageError: string | null = null;
 
   for (const p of photos) {
     const key = (p?.key ?? "").toString();
@@ -57,9 +60,24 @@ export async function POST(req: NextRequest) {
       continue;
     }
     // Confirm the object really landed before recording it.
-    if (!(await objectExists(key))) {
-      skipped++;
-      continue;
+    //
+    // objectExists throws rather than returning false when the bucket won't
+    // answer, and that distinction is the whole point: "not there" means drop
+    // the file, but "couldn't look" must never mean that. Registering
+    // unverified would invent rows for uploads that failed; skipping
+    // unverified — which is what the old swallow-everything catch did —
+    // discards uploads that succeeded, and leaves their bytes orphaned in the
+    // bucket. Neither is acceptable, so we stop and tell the client to retry
+    // the whole batch, which is idempotent by content hash.
+    try {
+      if (!(await objectExists(key))) {
+        skipped++;
+        continue;
+      }
+    } catch (err) {
+      storageError =
+        err instanceof StorageUnavailable ? err.message : "storage unreachable";
+      break;
     }
 
     // ON CONFLICT DO NOTHING against the partial unique index closes the race
@@ -83,14 +101,34 @@ export async function POST(req: NextRequest) {
     results.push({ name, photo_id: photo.id });
   }
 
-  // Drain the queue after responding — doesn't block the client.
-  after(async () => {
-    try {
-      await processPendingForEvent(eventId);
-    } catch (err) {
-      console.error("background processing failed:", err);
-    }
-  });
+  // Anything that did register is real and should process, even if the batch
+  // was cut short — those rows point at objects we confirmed.
+  if (results.length > 0) {
+    after(async () => {
+      try {
+        await processPendingForEvent(eventId);
+      } catch (err) {
+        console.error("background processing failed:", err);
+      }
+    });
+  }
+
+  // 503, not 200: the client's retry loop is what recovers the unregistered
+  // files, and it only runs if we admit the call failed. Reporting success
+  // here is how uploads got stranded in the first place.
+  if (storageError) {
+    return NextResponse.json(
+      {
+        error: storageError,
+        registered: results.length,
+        skipped,
+        duplicates,
+        results,
+        retryable: true,
+      },
+      { status: 503 },
+    );
+  }
 
   return NextResponse.json(
     { registered: results.length, skipped, duplicates, results },

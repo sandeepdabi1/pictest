@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { query } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth";
+import { consumeQuota, QuotaExceeded } from "@/lib/quota";
 
 export const runtime = "nodejs";
 
@@ -65,6 +66,19 @@ export async function POST(req: NextRequest) {
   const privacy = body.privacy_type === "personal_group" ? "personal_group" : "big_public";
   const allowDownloads = Boolean(body.allow_downloads);
   const allowGuestUploads = Boolean(body.allow_guest_uploads);
+
+  // Every event is a public share link. Without a ceiling, one scripted account
+  // can mint them without limit — and each one is a URL that gets indexed and
+  // has to be moderated.
+  try {
+    await consumeQuota(user.id, user.role, "events_created", 1);
+  } catch (err) {
+    if (err instanceof QuotaExceeded) {
+      return NextResponse.json({ error: err.message }, { status: 429 });
+    }
+    throw err;
+  }
+
   const [event] = await query(
     `INSERT INTO events (photographer_id, name, privacy_type, allow_downloads, allow_guest_uploads)
      VALUES ($1, $2, $3, $4, $5)

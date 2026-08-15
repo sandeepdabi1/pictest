@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { query } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth";
 import { makeKey, presignUpload, storageDriver } from "@/lib/storage";
+import { consumeQuota, refundQuota, QuotaExceeded } from "@/lib/quota";
 
 export const runtime = "nodejs";
 
@@ -78,6 +79,27 @@ export async function POST(req: NextRequest) {
   // sitting alongside the original). Collapse those to one upload too.
   const seenInBatch = new Set<string>();
 
+  // Reserve before minting URLs — a presigned URL is permission to write, so
+  // the ceiling has to be applied at the moment it is handed out rather than
+  // after the bytes have already landed. Duplicates are refunded below, since
+  // they never move anything.
+  const willUpload = files.filter((f: { hash?: string }) => {
+    const h = typeof f?.hash === "string" ? f.hash : null;
+    return !h || !known.has(h);
+  }).length;
+
+  try {
+    await consumeQuota(user.id, user.role, "uploads", willUpload);
+  } catch (err) {
+    if (err instanceof QuotaExceeded) {
+      return NextResponse.json(
+        { error: err.message, quota: err.kind, limit: err.limit },
+        { status: 429 },
+      );
+    }
+    throw err;
+  }
+
   const uploads = await Promise.all(
     files.map(async (f: { name?: string; hash?: string }) => {
       const name = (f?.name ?? "file").toString();
@@ -94,9 +116,16 @@ export async function POST(req: NextRequest) {
     }),
   );
 
+  // Within-batch duplicates were reserved above but get no URL, so give those
+  // slots back. Without this, re-dragging a folder full of copies would spend
+  // the day's allowance on files that never leave the machine.
+  const collapsed = uploads.filter((u) => u.duplicate).length;
+  const refundable = collapsed - (files.length - willUpload);
+  if (refundable > 0) await refundQuota(user.id, "uploads", refundable);
+
   return NextResponse.json({
     direct: true,
     uploads,
-    skipped: uploads.filter((u) => u.duplicate).length,
+    skipped: collapsed,
   });
 }

@@ -19,6 +19,11 @@ import {
   PutObjectCommand,
   GetObjectCommand,
   HeadObjectCommand,
+  CreateMultipartUploadCommand,
+  UploadPartCommand,
+  ListPartsCommand,
+  CompleteMultipartUploadCommand,
+  AbortMultipartUploadCommand,
 } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 
@@ -163,21 +168,60 @@ export function storageDriver(): string {
   return DRIVER;
 }
 
-/** Does the object exist? Used to confirm a direct browser upload actually landed. */
+/**
+ * Does the object exist? Used to confirm a direct browser upload actually landed.
+ *
+ * Throws — rather than returning false — when the bucket refuses to answer.
+ * The distinction is not academic. This function gates registration in
+ * /api/upload/complete: false means "the upload didn't land, drop it". When a
+ * bare `catch { return false }` swallowed a 403, every successfully uploaded
+ * file in the batch was silently discarded, and the photographer was told
+ * "10 uploaded" while the gallery stayed empty and the bytes sat in the bucket
+ * paid-for and unreachable. That is exactly what happened when the Backblaze
+ * daily download cap was hit: HeadObject started returning 403, and an entire
+ * day's uploads were thrown away by a function that could not tell "missing"
+ * from "not allowed to look".
+ *
+ * 404 / NotFound / NoSuchKey are the only answers that mean the object is not
+ * there. Anything else — 403 from a cap or a bad key, 500, a timeout — is us
+ * failing to determine the truth, and the caller must treat it as such.
+ */
 export async function objectExists(key: string): Promise<boolean> {
   if (DRIVER === "s3") {
     try {
       await s3().send(new HeadObjectCommand({ Bucket: S3_BUCKET, Key: key }));
       return true;
-    } catch {
-      return false;
+    } catch (err) {
+      const e = err as { name?: string; $metadata?: { httpStatusCode?: number } };
+      const status = e.$metadata?.httpStatusCode;
+      if (status === 404 || e.name === "NotFound" || e.name === "NoSuchKey") {
+        return false;
+      }
+      throw new StorageUnavailable(
+        status === 403
+          ? "storage refused the request (HTTP 403) — check bucket credentials and the Backblaze daily caps"
+          : `storage could not be reached (${e.name ?? "unknown"}${status ? ` ${status}` : ""})`,
+      );
     }
   }
   try {
     await fs.access(localPath(key));
     return true;
-  } catch {
-    return false;
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") return false;
+    throw new StorageUnavailable(`storage unreadable: ${(err as Error).message}`);
+  }
+}
+
+/**
+ * The bucket could not answer, as distinct from answering "no".
+ *
+ * Callers must not treat this as "the file is missing" — see objectExists.
+ */
+export class StorageUnavailable extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "StorageUnavailable";
   }
 }
 
@@ -213,5 +257,135 @@ export async function presignDownload(
     s3(),
     new GetObjectCommand({ Bucket: S3_BUCKET, Key: key }),
     { expiresIn },
+  );
+}
+
+/* ---- multipart (resumable) uploads --------------------------------------- */
+
+/**
+ * Part size for resumable uploads, and the floor below which resumability isn't
+ * worth its overhead.
+ *
+ * S3 requires every part except the last to be at least 5MB, so that is the
+ * hard floor. 8MB is chosen above it because a part is the unit of work that
+ * gets *redone* when a connection drops: on the ~0.9 MB/s upstream measured
+ * from a real 432-photo batch, an 8MB part is about nine seconds of work to
+ * lose, which is a hiccup. A 64MB part would be over a minute, which is the
+ * problem we are fixing.
+ */
+export const PART_SIZE = 8 * 1024 * 1024;
+
+/**
+ * Below this, upload in one PUT instead.
+ *
+ * Multipart costs three extra round trips (create, complete, and a list on
+ * resume) plus a row in upload_sessions. For a 2MB file that is more overhead
+ * than the transfer, and there is nothing meaningful to resume — retrying the
+ * whole thing is cheaper than negotiating about it.
+ */
+export const MULTIPART_THRESHOLD = 16 * 1024 * 1024;
+
+/** S3's hard limit. At PART_SIZE that caps a single file at 80GB. */
+export const MAX_PARTS = 10_000;
+
+/** Begin a multipart upload; returns the provider's opaque upload id. */
+export async function createMultipart(key: string): Promise<string> {
+  const res = await s3().send(
+    new CreateMultipartUploadCommand({
+      Bucket: S3_BUCKET,
+      Key: key,
+      ContentType: contentType(key),
+    }),
+  );
+  if (!res.UploadId) throw new Error("storage did not return an upload id");
+  return res.UploadId;
+}
+
+/**
+ * Presigned PUT for one part, so the bytes go browser → bucket and never
+ * through us. Short-lived by design: a part is minutes of work, and a signature
+ * that outlives the session is a signature that can be replayed.
+ */
+export async function presignPart(
+  key: string,
+  uploadId: string,
+  partNumber: number,
+  expiresIn = 3600,
+): Promise<string> {
+  return getSignedUrl(
+    s3(),
+    new UploadPartCommand({
+      Bucket: S3_BUCKET,
+      Key: key,
+      UploadId: uploadId,
+      PartNumber: partNumber,
+    }),
+    { expiresIn },
+  );
+}
+
+/**
+ * Which parts the bucket already holds — the thing that makes resume possible.
+ *
+ * Deliberately asked of the provider rather than tracked in our own table: the
+ * browser can die between "part uploaded" and "we recorded it", and only the
+ * bucket knows which side of that line the bytes fell on. A local mirror would
+ * be wrong exactly when it matters.
+ */
+export async function listParts(
+  key: string,
+  uploadId: string,
+): Promise<{ PartNumber: number; ETag: string; Size: number }[]> {
+  const out: { PartNumber: number; ETag: string; Size: number }[] = [];
+  let marker: number | undefined;
+  do {
+    const res = await s3().send(
+      new ListPartsCommand({
+        Bucket: S3_BUCKET,
+        Key: key,
+        UploadId: uploadId,
+        PartNumberMarker: marker !== undefined ? String(marker) : undefined,
+      }),
+    );
+    for (const p of res.Parts ?? []) {
+      if (p.PartNumber && p.ETag) {
+        out.push({ PartNumber: p.PartNumber, ETag: p.ETag, Size: p.Size ?? 0 });
+      }
+    }
+    marker = res.IsTruncated ? Number(res.NextPartNumberMarker) : undefined;
+  } while (marker !== undefined && Number.isFinite(marker));
+  return out.sort((a, b) => a.PartNumber - b.PartNumber);
+}
+
+/** Assemble the parts into the final object. */
+export async function completeMultipart(
+  key: string,
+  uploadId: string,
+  parts: { PartNumber: number; ETag: string }[],
+): Promise<void> {
+  await s3().send(
+    new CompleteMultipartUploadCommand({
+      Bucket: S3_BUCKET,
+      Key: key,
+      UploadId: uploadId,
+      // S3 rejects an out-of-order manifest, and the caller assembles this from
+      // a map whose iteration order is not guaranteed to be part order.
+      MultipartUpload: {
+        Parts: [...parts].sort((a, b) => a.PartNumber - b.PartNumber),
+      },
+    }),
+  );
+}
+
+/**
+ * Discard an abandoned multipart upload.
+ *
+ * Worth doing eagerly: parts that are never completed or aborted are billed as
+ * stored data forever and appear in no listing, so they are invisible in
+ * exactly the way the 1,006 orphaned objects were.
+ */
+export async function abortMultipart(key: string, uploadId: string): Promise<void> {
+  await s3().send(
+    new AbortMultipartUploadCommand({ Bucket: S3_BUCKET, Key: key, UploadId: uploadId }),
   );
 }

@@ -21,6 +21,7 @@ import {
   Users,
   Star,
   Inbox,
+  HardDriveDownload,
 } from "lucide-react";
 import ShareModal from "@/components/ShareModal";
 import FolderTransfer from "@/components/FolderTransfer";
@@ -32,9 +33,12 @@ import BulkBar from "@/components/BulkBar";
 import RemovalRequests from "@/components/RemovalRequests";
 import People from "@/components/People";
 import Members from "@/components/Members";
+import DriveImport from "@/components/DriveImport";
 import GallerySettings, { type GallerySettingsState } from "@/components/GallerySettings";
 import { compressImage } from "@/lib/compress";
 import { hashFile } from "@/lib/hash";
+import { uploadResumable, RESUMABLE_MIN_BYTES } from "@/lib/resumable";
+import { useEventStream } from "@/lib/useEventStream";
 import { type SortStrategy } from "@/lib/gallery";
 
 interface Photo extends GridPhoto {
@@ -82,6 +86,7 @@ export default function EventPage({ params }: { params: Promise<{ id: string }> 
   const [bigBatchTip, setBigBatchTip] = useState<number | null>(null);
   const [showShare, setShowShare] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
+  const [showDrive, setShowDrive] = useState(false);
   // Folder view: "all" | "unsorted" | <folderId>.
   const [activeFolder, setActiveFolder] = useState<string>("all");
   // null = "whatever the server resolves" (the photographer's saved preference,
@@ -217,19 +222,37 @@ export default function EventPage({ params }: { params: Promise<{ id: string }> 
     }
   }, [data?.nextCursor, data?.sort, folderParam, id, scope, faces, favoritesOnly]);
 
-  // While any photo is still being processed, nudge the background worker and
-  // refresh so the gallery shows pending -> processing -> ready in real time.
-  // The count comes from the server (not the loaded page) because processing
-  // photos may sit beyond the first page.
+  // While any photo is still being processed, watch the server's live stream
+  // rather than re-fetching the whole event on a timer.
+  //
+  // The old loop refetched photos, folders and every count every three seconds
+  // to notice one status change — expensive, and still visibly behind. The
+  // stream pushes counts as they change and the gallery is only refetched when
+  // there is actually something new to show.
   const pendingCount = data?.pendingCount ?? 0;
+  const live = useEventStream(id, {
+    // Kept open while work is outstanding, and while an upload is running so
+    // the first arrivals appear without waiting for the batch to end.
+    active: pendingCount > 0 || uploading,
+    onProgress: (p) => {
+      // Nudge the worker: on Vercel the drain runs in `after()` and can be cut
+      // short when the function is recycled, so a queue can sit at 'pending'
+      // with nobody coming back for it.
+      if (p.pending > 0) fetch(`/api/process?event_id=${id}`, { method: "POST" }).catch(() => {});
+    },
+    onSettle: load, // everything finished — one refetch, then the stream closes
+  });
+
+  // Ready count climbing means new photos to show. Refetch on the transition
+  // only, not on every frame, so a long import doesn't refetch the gallery
+  // dozens of times.
+  const readyCount = live?.ready ?? null;
+  const lastReady = useRef<number | null>(null);
   useEffect(() => {
-    if (pendingCount === 0) return;
-    const tick = setInterval(() => {
-      fetch(`/api/process?event_id=${id}`, { method: "POST" }).catch(() => {});
-      load();
-    }, 3000);
-    return () => clearInterval(tick);
-  }, [pendingCount, id, load]);
+    if (readyCount === null) return;
+    if (lastReady.current !== null && readyCount > lastReady.current) load();
+    lastReady.current = readyCount;
+  }, [readyCount, load]);
 
   /** Persist the photographer's cross-event sort preference. */
   async function saveUserSort(next: SortStrategy | null) {
@@ -506,6 +529,40 @@ export default function EventPage({ params }: { params: Promise<{ id: string }> 
           const i = cursor++;
           const file = chunk[i];
           const u = uploads[i];
+
+          // Big files go the resumable route: parts, not one all-or-nothing
+          // PUT. A dropped connection then costs the part in flight rather
+          // than everything transferred so far, and re-dragging the same file
+          // picks up from what already landed instead of starting over.
+          // Registration happens server-side on finish, so these never enter
+          // the `pending` flush queue below.
+          if (file.size >= RESUMABLE_MIN_BYTES) {
+            const big = await uploadResumable(file, {
+              eventId: id,
+              hash: hashOf.get(file) ?? null,
+              relativePath: relPath(file),
+              highRes: keepOriginal,
+              onProgress: (delta) => {
+                uploadedBytes += delta;
+                report();
+              },
+            });
+            // Server declined multipart (small file, or local-disk driver) —
+            // fall through to the single-PUT path below.
+            if (!("multipart" in big)) {
+              if (big.ok) {
+                if (big.duplicate) duplicates++;
+                else ok++;
+              } else {
+                failed++;
+                lastUploadError = big.error;
+              }
+              done++;
+              report();
+              continue;
+            }
+          }
+
           let success = false;
           for (let attempt = 0; attempt < 4 && !success; attempt++) {
             if (attempt > 0) await new Promise((r) => setTimeout(r, 1000 * attempt)); // backoff
@@ -556,6 +613,16 @@ export default function EventPage({ params }: { params: Promise<{ id: string }> 
           }),
         });
         const json = await res.json().catch(() => ({}));
+        // Over the daily ceiling. Falling through to serverUpload would just
+        // fail the same way one file at a time, so stop and say why — a limit
+        // that resets at a known time is actionable, "407 failed" is not.
+        if (res.status === 429) {
+          lastUploadError = json.error ?? "daily upload limit reached";
+          failed += chunk.length;
+          done += chunk.length;
+          report();
+          break;
+        }
         if (res.ok && json.direct && Array.isArray(json.uploads)) {
           // Photos the server already holds get no URL back. Drop them here so
           // the bytes never leave the machine — the whole point of hashing
@@ -752,12 +819,24 @@ export default function EventPage({ params }: { params: Promise<{ id: string }> 
             <span className="data rounded-md border border-line px-2 py-1 text-xs text-muted">
               {indexedCount} indexed
             </span>
-            {pendingCount > 0 && (
+            {/* Prefer the live number when the stream is connected — it is
+                seconds fresher than the last full page load. */}
+            {(live ? live.pending + live.processing : pendingCount) > 0 && (
               <span className="data inline-flex items-center gap-1.5 rounded-md border border-mark/30 bg-mark/10 px-2 py-1 text-xs text-mark">
                 <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-mark" />
-                {pendingCount} processing
+                {live ? live.pending + live.processing : pendingCount} processing
               </span>
             )}
+            {live?.imports.map((imp) => (
+              <span
+                key={imp.id}
+                className="data inline-flex items-center gap-1.5 rounded-md border border-mark/30 bg-mark/10 px-2 py-1 text-xs text-mark"
+              >
+                <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-mark" />
+                Drive import {imp.imported}/{imp.total_files || "…"}
+                {imp.failed > 0 ? ` · ${imp.failed} failed` : ""}
+              </span>
+            ))}
             {failedCount > 0 && (
               <span className="data rounded-md border border-mark/30 bg-mark/10 px-2 py-1 text-xs text-mark">
                 {failedCount} failed
@@ -845,6 +924,21 @@ export default function EventPage({ params }: { params: Promise<{ id: string }> 
         />
       )}
 
+      {showDrive && (
+        <DriveImport
+          eventId={id}
+          // Import straight into the folder being viewed, so a photographer who
+          // opened "Ceremony" gets the Drive folder there rather than in the
+          // unsorted pile they then have to move it out of.
+          targetFolderId={activeFolder === "all" || activeFolder === "unsorted" ? null : activeFolder}
+          onImported={load}
+          onClose={() => {
+            setShowDrive(false);
+            load();
+          }}
+        />
+      )}
+
       {showSettings && (
         <GallerySettings
           eventId={id}
@@ -904,6 +998,14 @@ export default function EventPage({ params }: { params: Promise<{ id: string }> 
         <button onClick={() => dirRef.current?.click()} disabled={uploading} className="btn btn-line">
           <FolderUp className="h-4 w-4" />
           Upload a folder
+        </button>
+        <button
+          onClick={() => setShowDrive(true)}
+          disabled={uploading}
+          className="btn btn-line"
+        >
+          <HardDriveDownload className="h-4 w-4" />
+          Import from Drive
         </button>
         <label className="flex cursor-pointer items-center gap-2 text-sm text-muted">
           <input
