@@ -63,10 +63,10 @@ export default function DriveImport({
     setError("");
     setPreview(null);
     try {
-      const res = await fetch("/api/import/drive/validate", {
+      const res = await fetch("/api/import/drive", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ link }),
+        body: JSON.stringify({ action: "validate", link }),
       });
       const j = await res.json().catch(() => ({}));
       if (!res.ok) setError(j.error ?? `Couldn't read that folder (HTTP ${res.status})`);
@@ -83,10 +83,15 @@ export default function DriveImport({
     setRunning(true);
     setError("");
     try {
-      const res = await fetch("/api/import/drive/start", {
+      const res = await fetch("/api/import/drive", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ eventId, folderId: preview.folderId, targetFolderId }),
+        body: JSON.stringify({
+          action: "start",
+          eventId,
+          folderId: preview.folderId,
+          targetFolderId,
+        }),
       });
       const j = await res.json().catch(() => ({}));
       if (!res.ok) {
@@ -111,10 +116,10 @@ export default function DriveImport({
   async function drain(importId: string) {
     for (;;) {
       if (cancelled.current) return;
-      const res = await fetch("/api/import/drive/drain", {
+      const res = await fetch("/api/import/drive", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ importId }),
+        body: JSON.stringify({ action: "drain", importId }),
       }).catch(() => null);
 
       if (!res || !res.ok) {
@@ -126,7 +131,7 @@ export default function DriveImport({
         continue;
       }
 
-      const s = await fetch(`/api/import/drive/${importId}`)
+      const s = await fetch(`/api/import/drive?id=${importId}`)
         .then((r) => (r.ok ? r.json() : null))
         .catch(() => null);
       if (s) setStatus(s as Status);

@@ -64,10 +64,11 @@ export async function uploadResumable(
     signal?: AbortSignal;
   },
 ): Promise<ResumableResult | { multipart: false }> {
-  const start = await fetch("/api/upload/multipart/start", {
+  const start = await fetch("/api/upload/multipart", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
+      action: "start",
       eventId: opts.eventId,
       name: file.name,
       bytes: file.size,
@@ -119,10 +120,10 @@ export async function uploadResumable(
   const signFrom = async (index: number) => {
     const want = todo.slice(index, index + SIGN_WINDOW).filter((p) => !urls.has(p));
     if (want.length === 0) return;
-    const res = await fetch("/api/upload/multipart/sign", {
+    const res = await fetch("/api/upload/multipart", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ sessionId, partNumbers: want }),
+      body: JSON.stringify({ action: "sign", sessionId, partNumbers: want }),
     });
     if (!res.ok) throw new Error(`sign failed (HTTP ${res.status})`);
     const j = (await res.json()) as { urls: { partNumber: number; url: string }[] };
@@ -193,10 +194,10 @@ export async function uploadResumable(
     return { ok: false, error: failure, retryable: true };
   }
 
-  const fin = await fetch("/api/upload/multipart/finish", {
+  const fin = await fetch("/api/upload/multipart", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ sessionId }),
+    body: JSON.stringify({ action: "finish", sessionId }),
   });
   if (!fin.ok) {
     const j = (await fin.json().catch(() => ({}))) as { error?: string };
@@ -217,10 +218,10 @@ export async function uploadResumable(
 
 /** Abandon a session and release its parts. Best-effort. */
 export async function abortResumable(sessionId: string): Promise<void> {
-  await fetch("/api/upload/multipart/abort", {
+  await fetch("/api/upload/multipart", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ sessionId }),
+    body: JSON.stringify({ action: "abort", sessionId }),
     keepalive: true, // survives the tab closing
   }).catch(() => {});
 }

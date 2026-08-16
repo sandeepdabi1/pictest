@@ -22,8 +22,15 @@ const mono = JetBrains_Mono({
 
 export const metadata: Metadata = {
   // Absolute base so per-page OG images resolve to real URLs in link previews.
+  //
+  // `||`, not `??`. An empty string is not nullish, so `??` passes it straight
+  // to new URL(), which throws "Invalid URL" and fails the whole build at page
+  // collection — with an error naming /_not-found, which points nowhere near
+  // the actual cause. A defined-but-empty APP_URL is exactly what a CI or
+  // `vercel build` environment produces when the variable is marked sensitive
+  // and so pulls as "".
   metadataBase: new URL(
-    process.env.APP_URL ?? process.env.NEXT_PUBLIC_APP_URL ?? "http://localhost:3000",
+    process.env.APP_URL || process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000",
   ),
   title: "WeSharePhotos — face-match photo delivery",
   description:
