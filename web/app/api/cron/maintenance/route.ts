@@ -19,6 +19,13 @@ export const maxDuration = 300;
  *      picking one row up here is enough to carry the whole import forward one
  *      slice per run.
  *
+ * Scheduled daily (vercel.json), not hourly: Vercel's Hobby plan rejects any
+ * cron running more than once a day, and fails the whole deploy rather than
+ * degrading. Daily suits job 1, where the threshold is 24h idle anyway. It is
+ * poor for job 2 — a closed tab could leave an import waiting until 03:00 — so
+ * the browser remains the primary drain driver and this is only the backstop.
+ * On the Pro plan, move the schedule to "0 * * * *".
+ *
  * Authenticated by CRON_SECRET. Vercel sends it as a bearer token on scheduled
  * invocations; without the check this is a public endpoint that anyone can use
  * to make us do work.
