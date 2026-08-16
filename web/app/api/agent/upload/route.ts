@@ -7,7 +7,7 @@ import { consumeQuota, consumeBytes, QuotaExceeded } from "@/lib/quota";
 import { processPendingForEvent } from "@/lib/process";
 
 export const runtime = "nodejs";
-export const maxDuration = 300;
+export const maxDuration = 60;
 
 /** One frame per request. A tethered camera produces them one at a time anyway. */
 export const dynamic = "force-dynamic";

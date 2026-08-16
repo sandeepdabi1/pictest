@@ -72,12 +72,12 @@ export function partCount(totalBytes: number, partSize = PART_SIZE): number {
  * Errors per session are swallowed on purpose: one upload id the provider has
  * already forgotten must not stop the sweep reaching the rest.
  */
-export async function sweepStaleSessions(idleHours = 24): Promise<number> {
+export async function sweepStaleSessions(idleHours = 24, limit = 50): Promise<number> {
   const stale = await query<{ id: string; storage_key: string; upload_id: string }>(
     `SELECT id, storage_key, upload_id FROM upload_sessions
       WHERE status = 'active' AND last_active_at < now() - ($1 || ' hours')::interval
-      LIMIT 200`,
-    [String(idleHours)],
+      LIMIT $2`,
+    [String(idleHours), limit],
   );
   let swept = 0;
   for (const s of stale) {

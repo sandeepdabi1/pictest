@@ -5,7 +5,7 @@ import { DriveError, driveConfigured, inspectFolder, listFolderFiles, parseFolde
 import { consumeQuota, QuotaExceeded } from "@/lib/quota";
 
 export const runtime = "nodejs";
-export const maxDuration = 120;
+export const maxDuration = 60;
 
 /**
  * Enumerate a Drive folder and queue every file in it.

@@ -3,7 +3,7 @@ import { query } from "@/lib/db";
 import { sweepStaleSessions } from "@/lib/multipart";
 
 export const runtime = "nodejs";
-export const maxDuration = 300;
+export const maxDuration = 60;
 
 /**
  * Periodic cleanup of things that cost money when nobody is watching.

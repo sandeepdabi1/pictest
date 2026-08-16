@@ -8,17 +8,20 @@ import { consumeBytes, QuotaExceeded } from "@/lib/quota";
 import { processPendingForEvent } from "@/lib/process";
 
 export const runtime = "nodejs";
-export const maxDuration = 300;
+export const maxDuration = 60;
 
 /**
  * Files moved per call. Sized so a slice finishes well inside maxDuration even
  * when every file is a 30MB original on a slow Drive read — a timeout mid-slice
  * would leave rows stuck in 'importing' waiting on the reclaim below.
+ *
+ * Four, not twelve, because this runs in a 60s function (see maxDuration). The
+ * caller loops, so a smaller slice costs round trips rather than throughput.
  */
-const SLICE = 12;
+const SLICE = 4;
 
 /** Stop starting new files this close to the limit, and return what we have. */
-const TIME_BUDGET_MS = 240_000;
+const TIME_BUDGET_MS = 45_000;
 
 /**
  * Move one slice of a Drive import: download from Drive, put to storage,

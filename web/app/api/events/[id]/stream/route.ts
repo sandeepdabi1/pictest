@@ -8,17 +8,21 @@ import { getCurrentUser } from "@/lib/auth";
 export const runtime = "nodejs";
 
 /**
- * Vercel allows 300s; stopping a little short means we close cleanly rather
- * than being killed mid-frame. EventSource reconnects on its own, so a long
- * import simply spans several of these.
+ * 60s, matching every other route in this app.
+ *
+ * Not a performance choice: Vercel's Hobby plan caps a deployment at 12
+ * serverless functions, and Next.js gives each distinct route config its own
+ * function — so a one-off maxDuration here costs a whole function slot and
+ * fails the deploy. Holding the stream shorter is harmless because EventSource
+ * reconnects by itself; a long import simply spans several connections.
  */
-export const maxDuration = 280;
+export const maxDuration = 60;
 
 /** How often to look for a change. */
 const TICK_MS = 2000;
 
-/** Give up before the platform does. */
-const MAX_MS = 270_000;
+/** Hand over before the platform cuts us off mid-frame. */
+const MAX_MS = 50_000;
 
 /**
  * Live processing progress for one event, as Server-Sent Events.
@@ -78,7 +82,7 @@ export async function GET(
       };
 
       // The client aborts on unmount. Without this the interval would keep
-      // querying for a reader that no longer exists, for the full 280s.
+      // querying for a reader that no longer exists, for the full duration.
       req.signal.addEventListener("abort", stop);
 
       const started = Date.now();
