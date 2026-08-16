@@ -168,11 +168,13 @@ async function upload({ file, size, mtime }) {
   const form = new FormData();
   form.append("eventId", EVENT);
   form.append("file", new Blob([bytes]), path.basename(file));
-  form.append("relativePath", path.relative(DIR, file));
-  form.append("hash", hash);
+  // Field names match /api/upload's batch form: "file" is accepted alongside
+  // "files", and paths/hashes are parallel arrays.
+  form.append("paths", path.relative(DIR, file));
+  form.append("hashes", hash);
   if (FOLDER_ID) form.append("folderId", FOLDER_ID);
 
-  const res = await fetch(`${BASE}/api/agent/upload`, {
+  const res = await fetch(`${BASE}/api/upload`, {
     method: "POST",
     headers: { Authorization: `Bearer ${TOKEN}` },
     body: form,
@@ -193,7 +195,10 @@ async function upload({ file, size, mtime }) {
   // it every four seconds for the rest of the evening is pure waste.
   sent.set(file, { size, mtime, hash });
   dirty = true;
-  return j.duplicate ? "duplicate" : "uploaded";
+  // /api/upload answers for a batch — { uploaded, duplicates } — and we send
+  // one file at a time, so "nothing uploaded" here means the server already
+  // had this frame.
+  return j.uploaded > 0 ? "uploaded" : "duplicate";
 }
 
 async function pass() {
